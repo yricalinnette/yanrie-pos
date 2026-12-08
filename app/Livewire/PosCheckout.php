@@ -680,33 +680,48 @@ class PosCheckout extends Component
     public function createNewProduct(): void
     {
         $this->validate([
-            'new_name' => 'required|string|max:255',
-            'new_sku' => 'required|string|unique:products,sku',
-            'new_cost' => 'required|numeric|min:0',
-            'new_selling' => 'required|numeric|min:0',
-            'new_stock' => 'required|integer|min:0',
-            // Simple validation rule for the plain string input
-            'supplier_name' => 'nullable|string|max:255', 
+            'new_name'            => 'required|string|max:255',
+            'new_sku'             => 'required|string|unique:products,sku',
+            'new_cost'            => 'required|numeric|min:0',
+            'new_selling'         => 'required|numeric|min:0',
+            'new_wholesale_price' => 'nullable|numeric|min:0',
+            'new_stock'           => 'required|integer|min:0',
+            'supplier_name'       => 'nullable|string|max:255', 
         ]);
 
-        Product::create([
-            'name' => $this->new_name,
-            'sku' => $this->new_sku,
-            'category_id' => $this->new_category_id,
-            'cost_price' => $this->new_cost,
-            'selling_price' => $this->new_selling,
-            'stock_level' => $this->new_stock,
+        $product = Product::create([
+            'name'                => $this->new_name,
+            'sku'                 => $this->new_sku,
+            'category_id'         => $this->new_category_id,
+            'cost_price'          => $this->new_cost,
+            'selling_price'       => $this->new_selling,
+            'wholesale_price'     => !empty($this->new_wholesale_price) ? $this->new_wholesale_price : null,
+            'stock_level'         => $this->new_stock,
             'low_stock_threshold' => $this->new_threshold,
-            // UPDATED: Saves the plain text supplier entry string directly into the column
-            'supplier_name' => !empty($this->supplier_name) ? trim($this->supplier_name) : null,
+            'supplier_name'       => !empty($this->supplier_name) ? trim($this->supplier_name) : null,
         ]);
+
+        // Record initial batch history if stock > 0
+        if ((float) $this->new_stock > 0) {
+            \App\Models\ProductBatch::create([
+                'product_id'      => $product->id,
+                'supplier_id'     => $this->supplier_id ?? null,
+                'cost_per_box'    => $this->new_cost_per_box ?? null,
+                'items_per_box'   => $this->new_items_per_box ?? null,
+                'num_boxes'       => $this->num_boxes ?? null,
+                'cost_price'      => $this->new_cost,
+                'selling_price'   => $this->new_selling,
+                'wholesale_price' => !empty($this->new_wholesale_price) ? $this->new_wholesale_price : null,
+                'quantity_added'  => $this->new_stock,
+                'delivery_date'   => now()->format('Y-m-d'),
+            ]);
+        }
 
         $this->successMessage = "{$this->new_name} has been successfully added to the database!";
         
-        // Reset form variables cleanly including the supplier input field
         $this->reset([
             'new_name', 'new_sku', 'new_category_id', 'new_cost', 
-            'new_selling', 'new_stock', 'new_threshold', 'supplier_name'
+            'new_selling', 'new_wholesale_price', 'new_stock', 'new_threshold', 'supplier_name'
         ]);
         $this->errorMessage = '';
     }
@@ -1345,7 +1360,6 @@ class PosCheckout extends Component
     {
         // 🚀 FAST ENTRY FIX: If SKU is blank during creation, auto-generate a unique temporary barcode
         if (!$this->is_edit_mode && empty(trim($this->new_sku))) {
-            // Generates a clean, unique identifier like: TEMP-1719782400 or TEMP64C2B9
             $this->new_sku = 'TEMP-' . time() . '-' . rand(10, 99);
         }
 
@@ -1362,65 +1376,62 @@ class PosCheckout extends Component
         $hasWholesalePrice = !empty($this->new_wholesale_price) && $this->new_wholesale_price > 0;
 
         $this->validate([
-            // 💡 VALIDATION UPDATE: Allow nullable so users can completely skip it on the frontend
-            'new_sku' => 'required|string|unique:products,sku,' . ($this->editing_product_id ?? 'NULL'),
-            'new_name' => 'required|string|max:255',
-            'new_category_id' => 'required|exists:categories,id',
-            'new_cost' => 'required|numeric|min:0',
-            'new_selling_price' => 'required|numeric|min:0',
+            'new_sku'             => 'required|string|unique:products,sku,' . ($this->editing_product_id ?? 'NULL'),
+            'new_name'            => 'required|string|max:255',
+            'new_category_id'     => 'required|exists:categories,id',
+            'new_cost'            => 'required|numeric|min:0',
+            'new_selling_price'   => 'required|numeric|min:0',
             'new_wholesale_price' => 'nullable|numeric|min:0',
-            
-            // 💡 VALIDATION RULE: If a wholesale price is given, the deduction quantity must be at least 1
-            'new_wholesale_qty' => $hasWholesalePrice ? 'required|numeric|min:1' : 'nullable|numeric|min:0',
-            
-            'new_stock' => $isEdit ? 'nullable|numeric' : ($isRiceProduct ? 'required|numeric|min:0' : 'required|integer|min:0'),
-            'new_threshold' => 'required|numeric|min:0',
-            'new_delivery_date' => 'required|date',
-            'supplier_id' => 'nullable|exists:suppliers,id', 
+            'new_wholesale_qty'   => $hasWholesalePrice ? 'required|numeric|min:1' : 'nullable|numeric|min:0',
+            'new_stock'           => $isEdit ? 'nullable|numeric' : ($isRiceProduct ? 'required|numeric|min:0' : 'required|integer|min:0'),
+            'new_threshold'       => 'required|numeric|min:0',
+            'new_delivery_date'   => 'required|date',
+            'supplier_id'         => 'nullable|exists:suppliers,id',
         ]);
 
         DB::transaction(function () use ($isEdit, $hasWholesalePrice) {
             $mainProduct = null;
             $quantityAdded = 0;
 
-            $finalWholesaleQty = ($hasWholesalePrice && (int)$this->new_wholesale_qty > 0) 
-                ? (int)$this->new_wholesale_qty 
+            $finalWholesaleQty = ($hasWholesalePrice && (int)$this->new_wholesale_qty > 0)
+                ? (int)$this->new_wholesale_qty
                 : null;
+
+            $batchWholesalePrice = $hasWholesalePrice ? (float)$this->new_wholesale_price : null;
 
             if ($isEdit) {
                 // --- UPDATE EXISTING ---
                 $mainProduct = Product::findOrFail($this->editing_product_id);
                 $oldStock = $mainProduct->stock_level;
-                
+
                 $quantityAdded = (float)($this->new_stock_to_add ?? 0);
                 $newCalculatedStock = $oldStock + $quantityAdded;
 
-                // 1. Update the Main Product Entry (Added 'sku' tracking)
+                // 1. Update the Main Product Entry
                 $mainProduct->update([
-                    'sku'                 => $this->new_sku, // 👈 ALLOW SKU UPDATES
+                    'sku'                 => $this->new_sku,
                     'name'                => $this->new_name,
                     'category_id'         => $this->new_category_id,
                     'cost_price'          => (float)$this->new_cost,
                     'selling_price'       => (float)$this->new_selling_price,
-                    'wholesale_price'     => $hasWholesalePrice ? (float)$this->new_wholesale_price : null,
-                    'wholesale_qty'       => $finalWholesaleQty, 
+                    'wholesale_price'     => $batchWholesalePrice,
+                    'wholesale_qty'       => $finalWholesaleQty,
                     'stock_level'         => $newCalculatedStock,
                     'low_stock_threshold' => $this->new_threshold,
                     'supplier_id'         => $this->supplier_id ?: null,
                     'delivery_date'       => $this->new_delivery_date,
                 ]);
-                
+
                 // 2. Process Batch Updates / Creations
                 $targetDeliveryDate = $this->new_delivery_date ?? now()->format('Y-m-d');
                 $targetSupplierId   = $this->supplier_id ?: null;
 
-                // Smart Check Context: Check if delivery date, supplier, and category match the baseline info
                 $isSameContext = ($targetDeliveryDate === $mainProduct->getOriginal('delivery_date')) &&
-                                ($targetSupplierId == $mainProduct->getOriginal('supplier_id')) &&
-                                ($this->new_category_id == $mainProduct->getOriginal('category_id'));
+                                 ($targetSupplierId == $mainProduct->getOriginal('supplier_id')) &&
+                                 ($this->new_category_id == $mainProduct->getOriginal('category_id'));
 
                 if ($isSameContext) {
-                    // 🔄 SAME CONTEXT: Match and update the active row entry row
+                    // 🔄 SAME CONTEXT: Match and update the active batch entry
                     $existingBatch = $mainProduct->batches()
                         ->where('delivery_date', $targetDeliveryDate)
                         ->where('supplier_id', $targetSupplierId)
@@ -1428,38 +1439,39 @@ class PosCheckout extends Component
 
                     if ($existingBatch) {
                         $existingBatch->update([
-                            'cost_per_box'   => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
-                            'items_per_box'  => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
-                            'num_boxes'      => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
-                            'cost_price'     => (float)$this->new_cost,
-                            'selling_price'  => (float)$this->new_selling_price,
-                            'quantity_added' => $existingBatch->quantity_added + $quantityAdded,
+                            'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
+                            'items_per_box'   => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
+                            'num_boxes'       => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
+                            'cost_price'      => (float)$this->new_cost,
+                            'selling_price'   => (float)$this->new_selling_price,
+                            'wholesale_price' => $batchWholesalePrice,
+                            'quantity_added'  => $existingBatch->quantity_added + $quantityAdded,
                         ]);
                     } else {
-                        // Fallback to creation if database context matches but initial batch record was missing
                         $mainProduct->batches()->create([
-                            'supplier_id'    => $targetSupplierId,
-                            'cost_per_box'   => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
-                            'items_per_box'  => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
-                            'num_boxes'      => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
-                            'cost_price'     => (float)$this->new_cost,
-                            'selling_price'  => (float)$this->new_selling_price,
-                            'quantity_added' => $quantityAdded,
-                            'delivery_date'  => $targetDeliveryDate,
+                            'supplier_id'     => $targetSupplierId,
+                            'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
+                            'items_per_box'   => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
+                            'num_boxes'       => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
+                            'cost_price'      => (float)$this->new_cost,
+                            'selling_price'   => (float)$this->new_selling_price,
+                            'wholesale_price' => $batchWholesalePrice,
+                            'quantity_added'  => $quantityAdded,
+                            'delivery_date'   => $targetDeliveryDate,
                         ]);
                     }
                 } else {
-                    // ➕ DIFFERENT CONTEXT (New Date, Supplier, or Category modification detected): 
-                    // Forces a pristine standalone record row to safely track delivery history
+                    // ➕ DIFFERENT CONTEXT: Create standalone batch entry to preserve historical pricing
                     $mainProduct->batches()->create([
-                        'supplier_id'    => $targetSupplierId,
-                        'cost_per_box'   => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
-                        'items_per_box'  => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
-                        'num_boxes'      => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
-                        'cost_price'     => (float)$this->new_cost,
-                        'selling_price'  => (float)$this->new_selling_price,
-                        'quantity_added' => $quantityAdded, // Captures only the incoming change payload
-                        'delivery_date'  => $targetDeliveryDate,
+                        'supplier_id'     => $targetSupplierId,
+                        'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
+                        'items_per_box'   => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
+                        'num_boxes'       => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
+                        'cost_price'      => (float)$this->new_cost,
+                        'selling_price'   => (float)$this->new_selling_price,
+                        'wholesale_price' => $batchWholesalePrice,
+                        'quantity_added'  => $quantityAdded,
+                        'delivery_date'   => $targetDeliveryDate,
                     ]);
                 }
 
@@ -1474,8 +1486,8 @@ class PosCheckout extends Component
                     'category_id'         => $this->new_category_id,
                     'cost_price'          => (float)$this->new_cost,
                     'selling_price'       => (float)$this->new_selling_price,
-                    'wholesale_price'     => $hasWholesalePrice ? (float)$this->new_wholesale_price : null,
-                    'wholesale_qty'       => $finalWholesaleQty, 
+                    'wholesale_price'     => $batchWholesalePrice,
+                    'wholesale_qty'       => $finalWholesaleQty,
                     'stock_level'         => $quantityAdded,
                     'low_stock_threshold' => $this->new_threshold,
                     'supplier_id'         => $this->supplier_id ?: null,
@@ -1485,23 +1497,23 @@ class PosCheckout extends Component
 
                 if ($quantityAdded > 0) {
                     $mainProduct->batches()->create([
-                        'supplier_id'    => $this->supplier_id ?: null,
-                        'cost_per_box'   => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
-                        'items_per_box'  => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
-                        'num_boxes'      => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
-                        'cost_price'     => (float)$this->new_cost,
-                        'selling_price'  => (float)$this->new_selling_price,
-                        'quantity_added' => $quantityAdded,
-                        'delivery_date'  => $this->new_delivery_date ?? now()->format('Y-m-d'),
+                        'supplier_id'     => $this->supplier_id ?: null,
+                        'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
+                        'items_per_box'   => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
+                        'num_boxes'       => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
+                        'cost_price'      => (float)$this->new_cost,
+                        'selling_price'   => (float)$this->new_selling_price,
+                        'wholesale_price' => $batchWholesalePrice,
+                        'quantity_added'  => $quantityAdded,
+                        'delivery_date'   => $this->new_delivery_date ?? now()->format('Y-m-d'),
                     ]);
                 }
 
                 session()->flash('message', 'New product created successfully.');
             }
 
-            // --- RETAIL VARIANT LOGIC (Auto-updates descriptive strings) ---
+            // --- RETAIL VARIANT LOGIC ---
             if ($this->create_retail_variant && $mainProduct) {
-                // 💡 Lookup primarily via parent_id to prevent duplicate creation when changing SKUs
                 $retailProduct = Product::where('parent_id', $mainProduct->id)->first();
 
                 if (!$retailProduct) {
@@ -1513,8 +1525,8 @@ class PosCheckout extends Component
 
                 $retailProduct->fill([
                     'category_id'       => $mainProduct->category_id,
-                    'name'              => $mainProduct->name . ' (Retail/Kilo)', 
-                    'sku'               => 'KILO-' . $mainProduct->sku, // 👈 Dynamically inherits the updated barcode
+                    'name'              => $mainProduct->name . ' (Retail/Kilo)',
+                    'sku'               => 'KILO-' . $mainProduct->sku,
                     'is_weighed'        => true,
                     'conversion_factor' => 50,
                     'cost_price'        => (float)$mainProduct->cost_price / 50,
@@ -1530,25 +1542,22 @@ class PosCheckout extends Component
         // Reset Form Fields
         $this->reset([
             'new_sku', 'new_name', 'new_cost', 'new_selling_price', 'new_wholesale_price', 'new_wholesale_qty',
-            'new_stock', 'new_stock_to_add', 'new_threshold', 'supplier_id', 
+            'new_stock', 'new_stock_to_add', 'new_threshold', 'supplier_id',
             'editing_product_id', 'is_edit_mode', 'create_retail_variant', 'new_retail_price',
-            'new_cost_per_box', 'new_items_per_box', 'num_boxes' // Clear bulk options on finish
+            'new_cost_per_box', 'new_items_per_box', 'num_boxes'
         ]);
-        
-        $this->new_wholesale_qty = 0; // 💡 Clear/Reset form baseline back to 0
+
+        $this->new_wholesale_qty = 0;
         $this->new_delivery_date = date('Y-m-d');
         $this->dispatch('focus-barcode');
     }
 
     public function updatedNewSku($value)
     {
-        session()->forget('message');   
-        
-        // 1. Clean up incoming scanned string values
+        session()->forget('message');
+
         $skuValue = trim($value);
-        
-        // 💡 FIX 1: If we are ALREADY in edit mode, do NOT search for another product.
-        // This allows the user to overwrite a "TEMP-xxxx" barcode with a real one safely.
+
         if ($this->is_edit_mode && !empty($this->editing_product_id)) {
             return;
         }
@@ -1565,7 +1574,6 @@ class PosCheckout extends Component
         $product = \App\Models\Product::where('sku', $skuValue)->first();
 
         if ($product) {
-            // --- PRODUCT FOUND: POPULATE EDIT MODE STATE ---
             $this->is_edit_mode = true;
             $this->editing_product_id = $product->id;
             $this->new_name = $product->name;
@@ -1574,12 +1582,11 @@ class PosCheckout extends Component
             $this->new_cost = $product->cost_price;
             $this->new_selling_price = $product->selling_price;
             $this->new_wholesale_price = $product->wholesale_price;
-            $this->new_wholesale_qty = $product->wholesale_qty ?? 0; 
+            $this->new_wholesale_qty = $product->wholesale_qty ?? 0;
             $this->new_stock = $product->stock_level;
             $this->new_threshold = $product->low_stock_threshold;
-            $this->supplier_id = $product->supplier_id; 
+            $this->supplier_id = $product->supplier_id;
 
-            // 🕒 Pull packaging context properties from the latest delivery record
             $latestBatch = $product->batches()
                 ->orderByDesc('delivery_date')
                 ->orderByDesc('id')
@@ -1595,7 +1602,6 @@ class PosCheckout extends Component
                 $this->num_boxes          = null;
             }
 
-            // 💡 FIX 2: Check for retail variants via parent_id primarily to adapt to dynamic SKU modifications safely
             $retailVariant = \App\Models\Product::where('parent_id', $product->id)
                 ->orWhere('sku', 'KILO-' . $product->sku)
                 ->first();
@@ -1607,21 +1613,18 @@ class PosCheckout extends Component
                 $this->create_retail_variant = false;
                 $this->new_retail_price = null;
             }
-
         } else {
-            // --- PRODUCT NOT FOUND: PRESERVE THE BARCODE FOR ENCODING ---
             $this->is_edit_mode = false;
             $this->editing_product_id = null;
 
-            // Clear out properties safely
             $this->reset([
-                'new_name', 'new_cost', 'new_selling_price', 'new_wholesale_price', 
-                'new_stock', 'new_stock_to_add', 'new_threshold', 'supplier_id', 
+                'new_name', 'new_cost', 'new_selling_price', 'new_wholesale_price',
+                'new_stock', 'new_stock_to_add', 'new_threshold', 'supplier_id',
                 'create_retail_variant', 'new_retail_price',
                 'new_cost_per_box', 'new_items_per_box', 'num_boxes'
             ]);
 
-            $this->new_sku = $skuValue; 
+            $this->new_sku = $skuValue;
             $this->new_wholesale_qty = 0;
             $this->new_delivery_date = date('Y-m-d');
         }
@@ -1631,27 +1634,23 @@ class PosCheckout extends Component
     {
         $product = Product::findOrFail($id);
 
-        // Track the active product ID context
         $this->editing_product_id = $product->id;
         $this->is_edit_mode = true;
 
-        // Map database properties directly to form wire:models
         $this->new_sku = $product->sku;
         $this->new_name = $product->name;
         $this->new_delivery_date = $product->delivery_date;
         $this->supplier_id = $product->supplier_id;
         $this->new_category_id = $product->category_id;
-        
+
         $this->new_cost = $product->cost_price;
         $this->new_selling_price = $product->selling_price;
         $this->new_wholesale_price = $product->wholesale_price;
         $this->new_wholesale_qty = $product->wholesale_qty;
         $this->new_stock = $product->stock_level;
         $this->new_threshold = $product->low_stock_threshold;
-        $this->new_stock_to_add = 0; // Reset stock adjustment value placeholder
+        $this->new_stock_to_add = 0;
 
-        // 🕒 LOOKUP THE LATEST BATCH CONFIGURATION
-        // Grabs the newest batch entry by delivery date, falling back to creation order
         $latestBatch = $product->batches()
             ->orderByDesc('delivery_date')
             ->orderByDesc('id')
@@ -1662,16 +1661,14 @@ class PosCheckout extends Component
             $this->new_items_per_box = $latestBatch->items_per_box;
             $this->num_boxes          = $latestBatch->num_boxes;
         } else {
-            // Fallback clean state if no historical batches exist yet
             $this->new_cost_per_box  = null;
             $this->new_items_per_box = null;
             $this->num_boxes          = null;
         }
 
-        // If your edit workflow requires scroll focus back to top input:
         $this->dispatch('focus-barcode');
     }
-
+    
     public function openAuditAdjustmentModal(int $productId)
     {
         $product = Product::findOrFail($productId);
@@ -1994,8 +1991,18 @@ class PosCheckout extends Component
     // Add this method to handle fetching history and opening the modal
     public function viewHistory($productId)
     {
-        $this->selectedProductForHistory = \App\Models\Product::with(['batches.supplier'])->findOrFail($productId);
+        $this->selectedProductForHistory = \App\Models\Product::with([
+            'batches' => fn ($query) => $query->orderByDesc('delivery_date')->orderByDesc('id'),
+            'batches.supplier',
+        ])->findOrFail($productId);
+
         $this->showHistoryModal = true;
+    }
+    
+    public function closeHistoryModal()
+    {
+        $this->showHistoryModal = false;
+        $this->selectedProductForHistory = null;
     }
 
     // =========================================================================

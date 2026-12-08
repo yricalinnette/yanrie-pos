@@ -18,6 +18,7 @@ class ProductBatch extends Model
         'quantity_added',
         'delivery_date',
         'cost_per_box',  
+        'wholesale_price',
         'items_per_box', 
         'num_boxes',
         'remarks'

@@ -940,10 +940,10 @@
         @endif
 
        @if($showHistoryModal && $selectedProductForHistory)
-            <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-2 sm:p-4 animate-fadeIn">
-                
-                <div class="bg-white rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+            <div wire:key="stock-history-modal-{{ $selectedProductForHistory->id }}" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+                <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
                     
+                    <!-- Modal Header -->
                     <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center shrink-0">
                         <div class="flex items-center gap-3">
                             <div class="bg-blue-100 text-blue-600 p-2 rounded-xl shadow-sm">
@@ -951,143 +951,193 @@
                             </div>
                             <div>
                                 <h3 class="font-bold text-gray-900 text-sm sm:text-base leading-tight">Stock Delivery History</h3>
-                                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-                                    {{ $selectedProductForHistory->name }}
-                                </p>
+                                <div class="flex flex-wrap items-center gap-2 mt-0.5">
+                                    <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                        {{ $selectedProductForHistory->name }}
+                                    </p>
+                                    @if(!empty($selectedProductForHistory->wholesale_price) && $selectedProductForHistory->wholesale_price > 0)
+                                        <span class="text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-md">
+                                            Current Wholesale Price: ₱{{ number_format($selectedProductForHistory->wholesale_price, 2) }}
+                                            @if(!empty($selectedProductForHistory->wholesale_qty))
+                                                ({{ $selectedProductForHistory->wholesale_qty }}+ pcs)
+                                            @endif
+                                        </span>
+                                    @endif
+                                </div>
                             </div>
                         </div>
-                        <button wire:click="$set('showHistoryModal', false)" 
+                        <button type="button" wire:click="closeHistoryModal" 
                                 class="h-8 w-8 flex items-center justify-center rounded-full bg-white border border-slate-200 text-slate-400 hover:text-red-500 hover:border-red-200 transition-all shadow-sm">
                             ✕
                         </button>
                     </div>
 
+                    <!-- Modal Table Body -->
                     <div class="flex-1 overflow-y-auto min-h-0 bg-white" style="max-height: calc(90vh - 140px); -webkit-overflow-scrolling: touch;">
                         <table class="w-full text-left border-collapse">
                             <thead class="sticky top-0 bg-white shadow-sm z-50">
                                 <tr class="text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-white">
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white">Date Received</th>
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white">Supplier / Source Action</th>
-                                    <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Cost Price</th>
-                                    <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Selling Price</th>
+                                    <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Retail Pricing</th>
+                                    <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Wholesale Pricing</th>
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Profit Margin</th>
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white text-center">Qty Added</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100">
                                 @forelse($selectedProductForHistory->batches ?? [] as $batch)
-                                <tr class="hover:bg-blue-50/20 transition-colors group">
-                                    <td class="px-6 py-3.5 text-xs font-semibold text-gray-600 whitespace-nowrap">
-                                        {{ $batch->delivery_date ? \Carbon\Carbon::parse($batch->delivery_date)->format('M d, Y') : 'N/A' }}
-                                    </td>
-                                    
-                                    <td class="px-6 py-3.5">
-                                        <div class="flex flex-col gap-1">
-                                            @if(is_null($batch->num_boxes) && is_null($batch->items_per_box))
-                                                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[10px] font-bold border border-amber-200/40 w-fit">
-                                                    ⚙️ INVENTORY AUDIT CORRECTION
-                                                </span>
-                                                
-                                                @php 
-                                                    $adjustmentsCollection = $selectedProductForHistory->stockAdjustments ?? $selectedProductForHistory->adjustments ?? null;
-                                                    $adjustment = $adjustmentsCollection ? $adjustmentsCollection->firstWhere('delta', $batch->quantity_added) : null;
-                                                @endphp
-
-                                                @if($adjustment && !empty($adjustment->remarks))
-                                                    <div class="text-[10px] text-amber-800 font-medium mt-1 bg-amber-50/40 px-2.5 py-1.5 rounded-lg border border-dashed border-amber-200 w-fit max-w-md">
-                                                        <span class="font-bold uppercase tracking-wider text-[9px] text-amber-600 block mb-0.5">Audit Note:</span>
-                                                        "{{ $adjustment->remarks }}"
-                                                    </div>
-                                                @else
-                                                    <div class="text-[10px] text-slate-400 italic mt-0.5">
-                                                        No specific audit log details found.
-                                                    </div>
-                                                @endif
-                                            @else
-                                                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200/50 w-fit group-hover:bg-white transition-colors">
-                                                    🏢 {{ $batch->supplier->name ?? 'Direct Purchase' }}
-                                                </span>
-                                                
-                                                <div class="text-[10px] text-slate-400 font-medium mt-0.5">
-                                                    Delivered: <span class="text-slate-600 font-semibold">{{ $batch->num_boxes ?? 0 }} bulk packs</span> 
-                                                    x {{ $batch->items_per_box ?? 0 }} pcs 
-                                                    (@ ₱{{ number_format($batch->cost_per_box ?? 0, 2) }})
-                                                </div>
-                                            @endif
-                                        </div>
-                                    </td>
-                                    
                                     @php
+                                        $isAudit = is_null($batch->num_boxes) && is_null($batch->items_per_box);
+                                        
                                         $costPrice = floatval($batch->cost_price ?? 0);
                                         $sellingPrice = floatval($batch->selling_price ?? $selectedProductForHistory->selling_price ?? 0);
-                                        $profit = $sellingPrice - $costPrice;
-                                        $isAudit = is_null($batch->num_boxes) && is_null($batch->items_per_box);
+                                        $retailProfit = $sellingPrice - $costPrice;
+
+                                        $wholesaleCost = floatval($batch->cost_per_box ?? 0);
+                                        $wholesaleSelling = floatval($batch->wholesale_price ?? $selectedProductForHistory->wholesale_price ?? 0);
+                                        $hasWholesale = $wholesaleSelling > 0;
+                                        $wholesaleProfit = $wholesaleSelling - $wholesaleCost;
                                     @endphp
 
-                                    <td class="px-6 py-3.5 text-right whitespace-nowrap">
-                                        <div class="flex flex-col text-right">
-                                            <span class="text-xs font-mono font-bold text-gray-900">₱{{ number_format($costPrice, 2) }}</span>
-                                            <span class="text-[9px] font-medium text-slate-400 uppercase tracking-tight">per unit</span>
-                                        </div>
-                                    </td>
-
-                                    <td class="px-6 py-3.5 text-right whitespace-nowrap">
-                                        <div class="flex flex-col text-right">
-                                            <span class="text-xs font-mono font-bold text-slate-700">₱{{ number_format($sellingPrice, 2) }}</span>
-                                            <span class="text-[9px] font-medium text-slate-400 uppercase tracking-tight">per unit</span>
-                                        </div>
-                                    </td>
-
-                                    <td class="px-6 py-3.5 text-right whitespace-nowrap">
-                                        <div class="flex flex-col text-right">
-                                            @if($isAudit)
-                                                <span class="text-xs font-medium text-slate-400 italic">—</span>
-                                                <span class="text-[9px] font-medium text-slate-400 uppercase tracking-tight">audit row</span>
-                                            @else
-                                                @if($profit > 0)
-                                                    <span class="text-xs font-mono font-bold text-emerald-600">₱{{ number_format($profit, 2) }}</span>
-                                                    <span class="text-[9px] font-bold text-emerald-500/80 uppercase tracking-tight">
-                                                        +{{ number_format(($profit / ($costPrice ?: 1)) * 100, 1) }}% markup
+                                    <tr wire:key="history-batch-{{ $batch->id }}" class="hover:bg-blue-50/20 transition-colors group">
+                                        <td class="px-6 py-3.5 text-xs font-semibold text-gray-600 whitespace-nowrap">
+                                            {{ $batch->delivery_date ? \Carbon\Carbon::parse($batch->delivery_date)->format('M d, Y') : 'N/A' }}
+                                        </td>
+                                        
+                                        <td class="px-6 py-3.5">
+                                            <div class="flex flex-col gap-1">
+                                                @if($isAudit)
+                                                    <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[10px] font-bold border border-amber-200/40 w-fit">
+                                                        ⚙️ INVENTORY AUDIT CORRECTION
                                                     </span>
-                                                @elseif($profit == 0)
-                                                    <span class="text-xs font-mono font-bold text-amber-600">₱0.00</span>
-                                                    <span class="text-[9px] font-medium text-amber-500 uppercase tracking-tight">at cost</span>
+                                                    
+                                                    @php 
+                                                        $adjustmentsCollection = $selectedProductForHistory->stockAdjustments ?? $selectedProductForHistory->adjustments ?? null;
+                                                        $adjustment = $adjustmentsCollection ? $adjustmentsCollection->firstWhere('delta', $batch->quantity_added) : null;
+                                                    @endphp
+
+                                                    @if($adjustment && !empty($adjustment->remarks))
+                                                        <div class="text-[10px] text-amber-800 font-medium mt-1 bg-amber-50/40 px-2.5 py-1.5 rounded-lg border border-dashed border-amber-200 w-fit max-w-md">
+                                                            <span class="font-bold uppercase tracking-wider text-[9px] text-amber-600 block mb-0.5">Audit Note:</span>
+                                                            "{{ $adjustment->remarks }}"
+                                                        </div>
+                                                    @else
+                                                        <div class="text-[10px] text-slate-400 italic mt-0.5">
+                                                            No specific audit log details found.
+                                                        </div>
+                                                    @endif
                                                 @else
-                                                    <span class="text-xs font-mono font-bold text-rose-600">₱{{ number_format($profit, 2) }}</span>
-                                                    <span class="text-[9px] font-bold text-rose-400 uppercase tracking-tight">loss</span>
+                                                    <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200/50 w-fit group-hover:bg-white transition-colors">
+                                                        🏢 {{ $batch->supplier->name ?? 'Direct Purchase' }}
+                                                    </span>
+                                                    
+                                                    <div class="text-[10px] text-slate-400 font-medium mt-0.5">
+                                                        Delivered: <span class="text-slate-600 font-semibold">{{ $batch->num_boxes ?? 0 }} bulk packs</span> 
+                                                        x {{ $batch->items_per_box ?? 0 }} pcs 
+                                                        (@ ₱{{ number_format($wholesaleCost, 2) }})
+                                                    </div>
                                                 @endif
+                                            </div>
+                                        </td>
+
+                                        <td class="px-6 py-3.5 text-right whitespace-nowrap">
+                                            <div class="flex flex-col text-right gap-0.5">
+                                                <span class="text-xs font-mono font-bold text-slate-800">
+                                                    Sell: ₱{{ number_format($sellingPrice, 2) }}
+                                                </span>
+                                                <span class="text-[11px] font-mono font-semibold text-slate-400">
+                                                    Cost: ₱{{ number_format($costPrice, 2) }}
+                                                </span>
+                                            </div>
+                                        </td>
+
+                                        <td class="px-6 py-3.5 text-right whitespace-nowrap">
+                                            <div class="flex flex-col text-right gap-0.5">
+                                                @if($isAudit)
+                                                    <span class="text-xs font-medium text-slate-400 italic">—</span>
+                                                @else
+                                                    <span class="text-xs font-mono font-bold {{ $hasWholesale ? 'text-blue-600' : 'text-slate-400' }}">
+                                                        Sell: {{ $hasWholesale ? '₱' . number_format($wholesaleSelling, 2) : 'N/A' }}
+                                                    </span>
+                                                    <span class="text-[11px] font-mono font-semibold text-slate-500">
+                                                        Cost: ₱{{ number_format($wholesaleCost, 2) }}
+                                                        <span class="text-[9px] text-slate-400 uppercase">/pack</span>
+                                                    </span>
+                                                @endif
+                                            </div>
+                                        </td>
+
+                                        <td class="px-6 py-3.5 text-right whitespace-nowrap">
+                                            <div class="flex flex-col text-right gap-1">
+                                                @if($isAudit)
+                                                    <span class="text-xs font-medium text-slate-400 italic">—</span>
+                                                    <span class="text-[9px] font-medium text-slate-400 uppercase tracking-tight">audit row</span>
+                                                @else
+                                                    <div>
+                                                        @if($retailProfit > 0)
+                                                            <span class="text-xs font-mono font-bold text-emerald-600">
+                                                                Retail: +₱{{ number_format($retailProfit, 2) }}
+                                                            </span>
+                                                            <span class="text-[9px] font-bold text-emerald-500/80 uppercase ml-1">
+                                                                ({{ number_format(($retailProfit / ($costPrice ?: 1)) * 100, 1) }}%)
+                                                            </span>
+                                                        @elseif($retailProfit == 0)
+                                                            <span class="text-xs font-mono font-bold text-amber-600">Retail: ₱0.00</span>
+                                                        @else
+                                                            <span class="text-xs font-mono font-bold text-rose-600">Retail: ₱{{ number_format($retailProfit, 2) }}</span>
+                                                        @endif
+                                                    </div>
+
+                                                    @if($hasWholesale && $wholesaleCost > 0)
+                                                        <div>
+                                                            @if($wholesaleProfit > 0)
+                                                                <span class="text-[11px] font-mono font-bold text-blue-600">
+                                                                    WS: +₱{{ number_format($wholesaleProfit, 2) }}
+                                                                </span>
+                                                                <span class="text-[9px] font-bold text-blue-500/80 uppercase ml-1">
+                                                                    ({{ number_format(($wholesaleProfit / $wholesaleCost) * 100, 1) }}%)
+                                                                </span>
+                                                            @elseif($wholesaleProfit == 0)
+                                                                <span class="text-[11px] font-mono font-bold text-amber-600">WS: ₱0.00</span>
+                                                            @else
+                                                                <span class="text-[11px] font-mono font-bold text-rose-600">WS: ₱{{ number_format($wholesaleProfit, 2) }}</span>
+                                                            @endif
+                                                        </div>
+                                                    @endif
+                                                @endif
+                                            </div>
+                                        </td>
+                                        
+                                        <td class="px-6 py-3.5 text-center whitespace-nowrap">
+                                            @if(($batch->quantity_added ?? 0) >= 0)
+                                                <span class="inline-block px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[11px] font-bold border border-emerald-100">
+                                                    +{{ number_format($batch->quantity_added, 0) }}
+                                                </span>
+                                            @else
+                                                <span class="inline-block px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[11px] font-bold border border-rose-100">
+                                                    {{ number_format($batch->quantity_added, 0) }}
+                                                </span>
                                             @endif
-                                        </div>
-                                    </td>
-                                    
-                                    <td class="px-6 py-3.5 text-center whitespace-nowrap">
-                                        @if(($batch->quantity_added ?? 0) >= 0)
-                                            <span class="inline-block px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md text-[11px] font-bold border border-emerald-100">
-                                                +{{ number_format($batch->quantity_added, 0) }}
-                                            </span>
-                                        @else
-                                            <span class="inline-block px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[11px] font-bold border border-rose-100">
-                                                {{ number_format($batch->quantity_added, 0) }}
-                                            </span>
-                                        @endif
-                                    </td>
-                                </tr>
+                                        </td>
+                                    </tr>
                                 @empty
-                                <tr>
-                                    <td colspan="6" class="px-6 py-12 text-center text-sm font-medium text-slate-400 italic">
-                                        No delivery history found for this item.
-                                    </td>
-                                </tr>
+                                    <tr>
+                                        <td colspan="6" class="px-6 py-12 text-center text-sm font-medium text-slate-400 italic">
+                                            No delivery history found for this item.
+                                        </td>
+                                    </tr>
                                 @endforelse
                             </tbody>
                         </table>
                     </div>
 
+                    <!-- Modal Footer -->
                     <div class="bg-slate-50 px-6 py-4 border-t border-slate-200 flex justify-between items-center shrink-0">
                         <p class="text-[11px] text-slate-500 font-medium">
                             Current Total Stock: <span class="font-bold text-gray-900">{{ number_format($selectedProductForHistory->stock_level ?? 0, 0) }}</span>
                         </p>
-                        <button wire:click="$set('showHistoryModal', false)" 
+                        <button type="button" wire:click="closeHistoryModal" 
                                 class="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition-all shadow-sm">
                             Close View
                         </button>
