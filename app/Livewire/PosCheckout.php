@@ -1,6 +1,5 @@
 <?php
 
-namespace App\Mail;
 namespace App\Livewire;
 
 use Livewire\Component;
@@ -151,6 +150,20 @@ class PosCheckout extends Component
     public bool $include_wholesale_rice = true;
     public bool $include_other_grocery = true;
 
+    // Previous Delivery Batch Edit Modal States
+    public $show_edit_batch_modal = false;
+    public $edit_batch_id = null;
+    public $edit_batch_product_name = '';
+    public $edit_batch_delivery_date = '';
+    public $edit_batch_supplier_id = '';
+    public $edit_batch_cost_per_box = 0;
+    public $edit_batch_items_per_box = 1;
+    public $edit_batch_num_boxes = 1;
+    public $edit_batch_quantity_added = 0;
+    public $edit_batch_cost_price = 0;
+    public $edit_batch_selling_price = 0;
+    public $edit_batch_wholesale_price = null;
+
     public function togglePriceMode()
     {
         $this->is_wholesale = !$this->is_wholesale;
@@ -169,29 +182,18 @@ class PosCheckout extends Component
 
     public function switchToPos()
     {
-        // 1. Change the tab focus area state target
         $this->activeTab = 'pos';
-
-        // 2. Clear out any active POS terminal search queries and category filters
         $this->search = '';
         $this->selectedCategory = '';
-        
-        // Optional: If your POS view handles paginated item catalog cards, 
-        // reset its page cursor to the front frame panel line list:
-        // $this->resetPage('posProductsPage'); 
     }
 
     public function calculateUnitCost()
     {
-        // 1. Ensure values are treated as numeric floats
         $costPerBox = is_numeric($this->new_cost_per_box) ? (float) $this->new_cost_per_box : 0.00;
         $itemsPerBox = is_numeric($this->new_items_per_box) ? (float) $this->new_items_per_box : 0.00;
 
-        // 2. Prevent division by zero
         if ($itemsPerBox > 0) {
             $calculatedCost = $costPerBox / $itemsPerBox;
-            
-            // 3. Enforce strict 2-decimal string formatting and cast back to float
             $this->new_cost = (float) number_format(round($calculatedCost, 2), 2, '.', '');
         } else {
             $this->new_cost = 0.00;
@@ -203,63 +205,53 @@ class PosCheckout extends Component
         $this->calculateNewStock();
     }
 
-    // Modify your existing ItemsPerBox hook if necessary
     public function updatedNewItemsPerBox($value)
     {
-        $this->calculateUnitCost(); // From previous step
+        $this->calculateUnitCost();
         $this->calculateNewStock();
     }
 
     public function calculateNewStock()
     {
-        // The core calculation: (Number of Boxes) * (Items Per Box)
         $this->new_stock_to_add = (float)$this->num_boxes * (float)$this->new_items_per_box;
     }
 
     public function updated($propertyName)
     {
-        // 1. Sanitize base values safely, falling back to 0 if input becomes empty
         $cost = is_numeric($this->new_cost) ? round((float) $this->new_cost, 2) : 0.00;
         $margin = is_numeric($this->profit_margin_percent) ? round((float) $this->profit_margin_percent, 2) : 0.00;
         $price = is_numeric($this->new_selling_price) ? round((float) $this->new_selling_price, 2) : 0.00;
 
-        // 2. Handle changes to Box Procurement variables (Cost & Calculations)
         if (in_array($propertyName, ['new_cost_per_box', 'new_items_per_box', 'num_boxes'])) {
             $costPerBox  = is_numeric($this->new_cost_per_box) ? (float) $this->new_cost_per_box : 0.00;
             $itemsPerBox = is_numeric($this->new_items_per_box) ? (float) $this->new_items_per_box : 0.00;
             $numBoxes    = is_numeric($this->num_boxes) ? (float) $this->num_boxes : 0.00;
 
-            // A. If items per box changes, update Unit Cost & Price
             if ($itemsPerBox > 0 && in_array($propertyName, ['new_cost_per_box', 'new_items_per_box'])) {
-                // Strict 2-decimal truncation string to clear float architecture noise
                 $calculatedCost = $costPerBox / $itemsPerBox;
                 $this->new_cost = (float) number_format(round($calculatedCost, 2), 2, '.', '');
                 
-                // Re-evaluate Selling Price using the newly standardized clean Unit Cost
                 $calculatedPrice = $this->new_cost * (1 + ($margin / 100));
                 $this->new_selling_price = (float) number_format(round($calculatedPrice, 2), 2, '.', '');
             }
 
-            // B. 📊 AUTO-CALCULATE INITIAL STOCK (Only if it's a NEW product registration!)
             if (!$this->is_edit_mode) {
                 if ($numBoxes > 0 && $itemsPerBox > 0) {
                     $this->new_stock = $numBoxes * $itemsPerBox;
                 } else {
-                    $this->new_stock = 0; // Reset if fields are cleared
+                    $this->new_stock = 0;
                 }
             }
 
-            return; // Break execution early to avoid duplicate processing loops
+            return;
         }
 
-        // 3. If Unit Cost or Margin changes, update Selling Price
         if (in_array($propertyName, ['new_cost', 'profit_margin_percent'])) {
             $calculatedPrice = $cost * (1 + ($margin / 100));
             $this->new_selling_price = (float) number_format(round($calculatedPrice, 2), 2, '.', '');
             $this->new_cost = (float) number_format($cost, 2, '.', '');
         }
 
-        // 4. If Selling Price changes manually, back-calculate Margin %
         if ($propertyName === 'new_selling_price') {
             if ($cost > 0) {
                 $calculatedMargin = (($price - $cost) / $cost) * 100;
@@ -273,7 +265,6 @@ class PosCheckout extends Component
 
     public function mount()
     {
-        // Initialize with current date and time in the format required by HTML <input type="datetime-local">
         $this->transaction_date = now()->format('Y-m-d\TH:i');
         $this->selected_month = now()->format('Y-m');
         $this->selected_day = date('Y-m-d');
@@ -291,14 +282,11 @@ class PosCheckout extends Component
         $this->withdraw_target_month = now()->format('Y-m');
         $this->digital_date = now()->format('Y-m-d');
 
-        // Initial suggestion calculation
         $this->calculateWithdrawalSuggestedAmount();
     }
 
-    // Ensure you reset/handle logic when filter changes
     public function updatedSalesFilter()
     {
-        // Optional: Reset month or trigger a data refresh
         $this->resetPage();
     }
 
@@ -311,64 +299,47 @@ class PosCheckout extends Component
     {
         if (empty($this->searchBarcode)) return;
 
-        // Query by your table's exact SKU column
         $product = Product::where('sku', $this->searchBarcode)->first();
 
         if (!$product) {
-            // Your existing product-not-found handler logic goes here...
             $this->searchBarcode = '';
             return;
         }
 
-        // 💡 SCANNER INTERCEPTION: If the item requires manual scale weight entry
         if ($product->is_weighed) {
             $this->weighedProduct = $product;
             $this->manualWeight = '';
-            
-            // Fires a window event so JavaScript immediately forces keyboard focus on the modal input field
             $this->dispatch('focus-weight-prompt'); 
             return;
         }
 
-        // Standard discrete pieces pass right through to your standard cart array
-        $this->addToCart($product, 1);
+        $this->addToCart($product->id, 1);
         $this->searchBarcode = '';
     }
 
-    /**
-     * Adds the calculated loose fractional mass to your checkout line-items array
-     */
     public function confirmWeighedItem()
     {
         $this->validate([
             'manualWeight' => 'required|numeric|gt:0',
         ]);
 
-        // Inject the fractional decimal weight directly as the quantity parameters
-        $this->addToCart($this->weighedProduct, floatval($this->manualWeight));
+        if ($this->weighedProduct) {
+            $this->addToCart($this->weighedProduct->id, floatval($this->manualWeight));
+        }
 
-        // Flush tracking values out of memory to receive the next item sweep
         $this->weighedProduct = null;
         $this->searchBarcode = '';
         $this->manualWeight = '';
     }
 
-    /**
-     * 🔓 BACKEND MANUAL ACTION: Converted to handle multi-weight breakdown options (5kg, 10kg, 25kg, 50kg)
-     * Decants selected custom-weight storage packaging sizes directly into the loose retail rice display box.
-     */
     public function breakSack($productId)
     {
         $retailProduct = Product::findOrFail($productId);
 
-        // Retrieve input values from state arrays or fall back to defaults
         $chosenVariantId = $this->selectedSackVariant[$productId] ?? null;
         $sacksToConvert = (int)($this->sackQuantities[$productId] ?? 1);
-        
-        // Get chosen backtrack date from the datepicker input array
         $customDate = $this->backdatedSackDate[$productId] ?? null;
 
-        // Guard 1: Enforce a selection choice
         if (!$chosenVariantId) {
             session()->flash('error', "Please select which sack size you are opening from the list option dropdown.");
             return;
@@ -376,13 +347,11 @@ class PosCheckout extends Component
 
         $wholesaleProduct = Product::findOrFail($chosenVariantId);
 
-        // Guard 2: Verify adequate backroom stock of selected packaging unit
         if ($wholesaleProduct->stock_level < $sacksToConvert) {
             session()->flash('error', "Insufficient stock. You only have " . number_format($wholesaleProduct->stock_level, 0) . " units left of {$wholesaleProduct->name}.");
             return;
         }
 
-        // Determine weight conversion value dynamically based on your product settings.
         $weightPerUnit = (float)$wholesaleProduct->conversion_factor;
         if ($weightPerUnit <= 0) {
             preg_match('/(\d+)\s*(?:kg|kls|kilo)/i', $wholesaleProduct->name, $matches);
@@ -391,7 +360,6 @@ class PosCheckout extends Component
 
         $totalKilosToAdd = $weightPerUnit * $sacksToConvert;
 
-        // Strict Date Assignment: Locks down the final delivery date to your custom selection
         if (!empty($customDate)) {
             $timestamp = \Carbon\Carbon::createFromFormat('Y-m-d', $customDate, 'Asia/Manila')
                 ->setTime(now('Asia/Manila')->hour, now('Asia/Manila')->minute, now('Asia/Manila')->second);
@@ -401,33 +369,35 @@ class PosCheckout extends Component
             $finalDeliveryDate = $timestamp->format('Y-m-d');
         }
 
-        // DB Transaction execution block
         DB::transaction(function () use ($wholesaleProduct, $retailProduct, $sacksToConvert, $totalKilosToAdd, $weightPerUnit, $finalDeliveryDate, $timestamp) {
-            // 1. Deduct chosen count directly from specific packaging variant stock
             $wholesaleProduct->decrement('stock_level', $sacksToConvert);
-
-            // 2. Deposit calculated net poundage weight straight into loose display box counter
             $retailProduct->increment('stock_level', $totalKilosToAdd);
 
-            // 🚀 3. LOG BATCH TRAIL FOR AUDITING AND BACKTRACKING
             $formattedTimestamp = $timestamp->toDateTimeString();
+            $historicalRetail   = $this->getHistoricalPricingForDate($retailProduct, $finalDeliveryDate);
+            $historicalSack     = $this->getHistoricalPricingForDate($wholesaleProduct, $finalDeliveryDate);
+
+            // Only divide by weight if sack cost was entered as a full-bag cost (> 500); otherwise keep per-kilo cost
+            $sackCostOnDate = (float)$historicalSack['cost_price'];
+            $kiloCostOnDate = ($sackCostOnDate > 500 && $weightPerUnit > 0)
+                ? round($sackCostOnDate / $weightPerUnit, 2)
+                : ($sackCostOnDate > 0 ? $sackCostOnDate : (float)$historicalRetail['cost_price']);
 
             $retailProduct->batches()->create([
                 'supplier_id'    => $wholesaleProduct->supplier_id ?: null,
-                'cost_price'     => (float)$retailProduct->cost_price, 
-                'selling_price'  => (float)$retailProduct->selling_price, 
+                'cost_price'     => $kiloCostOnDate,
+                'selling_price'  => (float)$historicalRetail['selling_price'],
                 'quantity_added' => (float)$totalKilosToAdd,
                 'delivery_date'  => $finalDeliveryDate,
                 'num_boxes'      => $sacksToConvert,
                 'items_per_box'  => (int)$weightPerUnit,
-                'cost_per_box'   => (float)$wholesaleProduct->cost_price,
+                'cost_per_box'   => $sackCostOnDate,
                 'remarks'        => "Added Ricebox conversion from " . ($wholesaleProduct->name ?? 'Sack'),
-                'created_at'     => $formattedTimestamp, 
+                'created_at'     => $formattedTimestamp,
                 'updated_at'     => $formattedTimestamp,
             ]);
         });
 
-        // Reset loop state tracking arrays for this row item
         unset($this->selectedSackVariant[$productId]);
         unset($this->sackQuantities[$productId]);
         unset($this->backdatedSackDate[$productId]);
@@ -450,35 +420,34 @@ class PosCheckout extends Component
         });
 
         if ($existingIndex !== false) {
-            // Extract existing item, increment quantity, and remove old position
             $existingItem = $this->cart[$existingIndex];
             $existingItem['qty'] += $qty;
             
             unset($this->cart[$existingIndex]);
             $this->cart = array_values($this->cart);
 
-            // Prepend updated item to the top of the cart
             array_unshift($this->cart, $existingItem);
         } else {
-            $initialPrice = (float)$product->selling_price;
-            if ($priceMode === 'wholesale' && !empty($product->wholesale_price)) {
-                $initialPrice = (float)$product->wholesale_price;
+            $historical = $this->getHistoricalPricingForDate($product, $this->transaction_date ?? now()->toDateString());
+
+            $initialPrice = $historical['selling_price'];
+            if ($priceMode === 'wholesale' && !empty($historical['wholesale_price'])) {
+                $initialPrice = $historical['wholesale_price'];
             }
 
             $newItem = [
-                'id' => $product->id,
-                'name' => $product->name,
-                'sku' => $product->sku,
-                'qty' => $qty,
-                'is_weighed' => $product->is_weighed,
-                'retail_price' => (float)$product->selling_price,
-                'wholesale_price' => $product->wholesale_price ? (float)$product->wholesale_price : null,
-                'wholesale_qty' => $product->wholesale_qty ? (int)$product->wholesale_qty : null,
-                'price_mode' => $priceMode,
-                'price' => $initialPrice,
+                'id'              => $product->id,
+                'name'            => $product->name,
+                'sku'             => $product->sku,
+                'qty'             => $qty,
+                'is_weighed'      => $product->is_weighed,
+                'retail_price'    => $historical['selling_price'],
+                'wholesale_price' => $historical['wholesale_price'],
+                'wholesale_qty'   => $product->wholesale_qty ? (int)$product->wholesale_qty : null,
+                'price_mode'      => $priceMode,
+                'price'           => $initialPrice,
             ];
 
-            // Prepend new item to the top of the cart
             array_unshift($this->cart, $newItem);
         }
     }
@@ -489,18 +458,15 @@ class PosCheckout extends Component
 
         $currentProduct = $this->cart[$index];
 
-        // Check if switching modes causes a merge conflict with another line item
         $existingIndex = collect($this->cart)->search(function ($item, $i) use ($currentProduct, $mode, $index) {
             return $i !== $index && $item['id'] === $currentProduct['id'] && $item['price_mode'] === $mode;
         });
 
         if ($existingIndex !== false) {
-            // Merge quantities with the target line item and delete current duplicate row
             $this->cart[$existingIndex]['qty'] += $currentProduct['qty'];
             unset($this->cart[$index]);
-            $this->cart = array_values($this->cart); // Re-index array keys cleanly
+            $this->cart = array_values($this->cart);
         } else {
-            // Simply update mode and unit price for the current item
             $this->cart[$index]['price_mode'] = $mode;
 
             if ($mode === 'wholesale' && !empty($this->cart[$index]['wholesale_price'])) {
@@ -524,14 +490,12 @@ class PosCheckout extends Component
             if ($this->cart[$index]['qty'] > 1) {
                 $this->cart[$index]['qty']--;
             } else {
-                // Remove item completely if reduced past 1
                 unset($this->cart[$index]);
-                $this->cart = array_values($this->cart); // Re-index array indices cleanly
+                $this->cart = array_values($this->cart);
             }
         }
     }
 
-    // update quantity in the cart manually
     public function updateQuantity($index, $newQty): void
     {
         if (!isset($this->cart[$index])) return;
@@ -573,13 +537,12 @@ class PosCheckout extends Component
             $itemQty = (float)($item['qty'] ?? 1);
             
             if ($product) {
-                $isWholesaleActive = ($this->is_wholesale || (isset($this->pricing_mode) && strpos(strtolower($this->pricing_mode), 'wholesale') !== false) || ($item['price_mode'] ?? 'retail') === 'wholesale');
-                
-                if ($isWholesaleActive && (float)$product->wholesale_price > 0) {
-                    $itemPrice = (float)$product->wholesale_price;
-                } else {
-                    $itemPrice = (float)$product->selling_price;
-                }
+                $historical = $this->getHistoricalPricingForDate($product, $this->transaction_date);
+                $isWholesaleItem = ($this->is_wholesale || ($item['price_mode'] ?? 'retail') === 'wholesale');
+
+                $itemPrice = ($isWholesaleItem && !empty($historical['wholesale_price']))
+                    ? $historical['wholesale_price']
+                    : $historical['selling_price'];
             } else {
                 $itemPrice = (float)($item['price'] ?? 0.0);
             }
@@ -594,7 +557,6 @@ class PosCheckout extends Component
         return max(0.0, $this->getSubtotalAmount() - $actualDiscount);
     }
 
-    // submit transaction in the Cart
     public function submitCheckout(PosService $posService): void
     {
         $totalAmountDue = $this->getTotalAmount();
@@ -621,18 +583,22 @@ class PosCheckout extends Component
                 $itemQty = (float)$item['qty'];
                 
                 if ($product) {
+                    $historical = $this->getHistoricalPricingForDate($product, $this->transaction_date);
                     $isWholesaleItem = ($this->is_wholesale || ($item['price_mode'] ?? 'retail') === 'wholesale');
-                    $itemPrice = ($isWholesaleItem && (float)$product->wholesale_price > 0) ? (float)$product->wholesale_price : (float)$product->selling_price;
+                    $itemPrice = ($isWholesaleItem && !empty($historical['wholesale_price']))
+                        ? $historical['wholesale_price']
+                        : $historical['selling_price'];
 
                     $processedCart[$key] = [
-                        'id' => $productId,
-                        'product_id' => $productId,
-                        'qty' => $itemQty,
-                        'quantity' => $itemQty, 
-                        'price' => $itemPrice,
-                        'unit_price' => $itemPrice,
+                        'id'           => $productId,
+                        'product_id'   => $productId,
+                        'qty'          => $itemQty,
+                        'quantity'     => $itemQty, 
+                        'price'        => $itemPrice,
+                        'unit_price'   => $itemPrice,
+                        'cost_price'   => $historical['cost_price'],
                         'is_wholesale' => $isWholesaleItem,
-                        'subtotal' => $itemPrice * $itemQty
+                        'subtotal'     => $itemPrice * $itemQty
                     ];
                 }
             }
@@ -665,8 +631,6 @@ class PosCheckout extends Component
         $product = Product::findOrFail($productId);
         $product->increment('stock_level', $qtyInt);
 
-        // Optional: If you track adjustments via a dedicated logger table, 
-        // you can record it here as a historical fallback log.
         StockAdjustment::create([
             'product_id' => $product->id,
             'delta' => $qtyInt,
@@ -701,7 +665,6 @@ class PosCheckout extends Component
             'supplier_name'       => !empty($this->supplier_name) ? trim($this->supplier_name) : null,
         ]);
 
-        // Record initial batch history if stock > 0
         if ((float) $this->new_stock > 0) {
             \App\Models\ProductBatch::create([
                 'product_id'      => $product->id,
@@ -735,7 +698,6 @@ class PosCheckout extends Component
 
     public function render()
     {
-        // 🌾 Fetch all ACTIVE Rice management items completely separate from pagination
         $riceManagementProducts = Product::with(['category', 'parent'])
             ->where('is_active', 1)
             ->where(function($query) {
@@ -746,7 +708,6 @@ class PosCheckout extends Component
             ->orderBy('name', 'asc')
             ->get();
 
-        // 1. Core Catalog Search Query (ACTIVE products only)
         $products = Product::with(['category', 'supplier'])
             ->where('is_active', 1)
             ->where(function($query) {
@@ -761,21 +722,25 @@ class PosCheckout extends Component
             })
             ->paginate(12, ['*'], 'productsPage');
 
-        // 📦 Low Stock Counter
+        $targetDate = !empty($this->transaction_date) ? $this->transaction_date : now()->toDateString();
+        $products->getCollection()->transform(function ($product) use ($targetDate) {
+            $historical = $this->getHistoricalPricingForDate($product, $targetDate);
+            $product->display_selling_price   = $historical['selling_price'];
+            $product->display_wholesale_price = $historical['wholesale_price'];
+            return $product;
+        });
+
         $lowStockCount = \App\Models\Product::where('is_active', 1) 
             ->where('hide_from_alerts', false)
             ->whereRaw('stock_level <= low_stock_threshold')
             ->count();
 
-        // ⚙️ SETTINGS ENGINE
         $categoriesAlphabetical = \App\Models\Category::orderBy('name', 'asc')->get();
         $suppliersLibrary = \App\Models\Supplier::orderBy('name', 'asc')->get();
 
-        // 🚀 Sales queries setup
-        $salesQuery = \App\Models\Sale::with(['items.product']);
-        $transactionsLogQuery = \App\Models\Sale::with(['items.product']);
+        $salesQuery = \App\Models\Sale::with(['items.product.parent']);
+        $transactionsLogQuery = \App\Models\Sale::with(['items.product.parent']);
 
-        // Apply Timeframe Constraints to Sales Queries
         switch ($this->sales_filter ?? 'daily') {
             case 'daily':
                 $targetDay = !empty($this->selected_day) ? $this->selected_day : date('Y-m-d');
@@ -797,7 +762,7 @@ class PosCheckout extends Component
                 $endMonth = $quarter * 3;
 
                 $startDate = "{$currentYear}-" . str_pad($startMonth, 2, '0', STR_PAD_LEFT) . "-01 00:00:00";
-                $endDate = \Carbon\Carbon::parse("{$currentYear}-" . str_pad($endMonth, 2, '0', STR_PAD_LEFT) . "-01")->endMonth()->toDateTimeString();
+                $endDate = \Carbon\Carbon::parse("{$currentYear}-" . str_pad($endMonth, 2, '0', STR_PAD_LEFT) . "-01")->endOfMonth()->toDateTimeString();
 
                 $salesQuery->whereBetween('created_at', [$startDate, $endDate]);
                 $transactionsLogQuery->whereBetween('created_at', [$startDate, $endDate]);
@@ -810,7 +775,6 @@ class PosCheckout extends Component
                 break;
         }
 
-        // 💵 CASH AUDIT: Calculate individual segment totals across all sales in the current timeframe
         $auditSales = (clone $salesQuery)->where('is_cancelled', false)->get();
         
         $this->retailRiceTotal = 0.00;
@@ -842,7 +806,6 @@ class PosCheckout extends Component
             }
         }
 
-        // Apply Segment Sub-Tab Filter Constraints for the Active View Tab
         if (($this->reports_sub_tab ?? '') === 'retail_rice') {
             $salesQuery->whereHas('items.product', function ($query) {
                 $query->where('category_id', 1)->where('sku', 'like', 'KILO-%');
@@ -876,7 +839,6 @@ class PosCheckout extends Component
             }
         }
 
-        // Safe Process matching data metrics
         $dailyRevenue = 0.00;
         $dailyDiscounts = 0.00;
         $exactProfitTotal = 0.00;
@@ -921,12 +883,47 @@ class PosCheckout extends Component
                         $actualUnitPricePaid = (float)($item->unit_price ?? ($item->price ?? ($item->product->selling_price ?? 0.00)));
                         $unitCost = (float)($item->cost_price ?? 0.00);
                         $quantity = (float)$item->quantity;
+                        $saleDate = \Carbon\Carbon::parse($sale->created_at)->toDateString();
 
-                        // 🚚 HISTORICAL DELIVERY-DATE PRICE RESOLUTION
-                        if ($unitCost <= 0 || $unitCost == $actualUnitPricePaid) {
-                            $saleDate = \Carbon\Carbon::parse($sale->created_at)->toDateString();
+                        $divisor = (float)($item->product->conversion_factor ?? ($item->product->parent->conversion_factor ?? 50.00));
+                        if ($divisor <= 0) $divisor = 50.00;
 
-                            // First, try to find a batch specifically for the retail kilo item itself
+                        if ($isRice && $isKilo) {
+                            $parentBatch = null;
+                            if ($item->product->parent_id) {
+                                $parentBatch = \App\Models\ProductBatch::where('product_id', $item->product->parent_id)
+                                    ->where('delivery_date', '<=', $saleDate)
+                                    ->orderBy('delivery_date', 'desc')
+                                    ->orderBy('id', 'desc')
+                                    ->first()
+                                    ?? \App\Models\ProductBatch::where('product_id', $item->product->parent_id)
+                                        ->orderBy('delivery_date', 'asc')
+                                        ->orderBy('id', 'asc')
+                                        ->first();
+                            }
+
+                            if ($parentBatch && (float)($parentBatch->cost_price ?? 0.00) > 0) {
+                                $rawParentCost = (float)$parentBatch->cost_price;
+                                // Normalize per-kilo cost if parent batch cost is stored as a full sack
+                                $unitCost = ($rawParentCost > ($actualUnitPricePaid * 2))
+                                    ? ($rawParentCost / $divisor)
+                                    : $rawParentCost;
+                            } else {
+                                $effectiveBatch = \App\Models\ProductBatch::where('product_id', $item->product_id)
+                                    ->where('delivery_date', '<=', $saleDate)
+                                    ->orderBy('delivery_date', 'desc')
+                                    ->orderBy('id', 'desc')
+                                    ->first();
+
+                                $candidateCost = $effectiveBatch
+                                    ? (float)($effectiveBatch->cost_price ?? 0.00)
+                                    : ($unitCost > 0 ? $unitCost : (float)($item->product->cost_price ?? 0.00));
+
+                                $unitCost = ($candidateCost > ($actualUnitPricePaid * 2))
+                                    ? ($candidateCost / $divisor)
+                                    : $candidateCost;
+                            }
+                        } elseif ($unitCost <= 0 || $unitCost == $actualUnitPricePaid) {
                             $effectiveBatch = \App\Models\ProductBatch::where('product_id', $item->product_id)
                                 ->where('delivery_date', '<=', $saleDate)
                                 ->orderBy('delivery_date', 'desc')
@@ -935,35 +932,7 @@ class PosCheckout extends Component
 
                             if ($effectiveBatch) {
                                 $unitCost = (float)($effectiveBatch->cost_price ?? 0.00);
-                            } elseif ($isRice && $isKilo && $item->product->parent_id) {
-                                // If no retail batch exists, lookup the parent sack batch and divide by weight
-                                $parentBatch = \App\Models\ProductBatch::where('product_id', $item->product->parent_id)
-                                    ->where('delivery_date', '<=', $saleDate)
-                                    ->orderBy('delivery_date', 'desc')
-                                    ->orderBy('id', 'desc')
-                                    ->first();
-
-                                if (!$parentBatch) {
-                                    $parentBatch = \App\Models\ProductBatch::where('product_id', $item->product->parent_id)
-                                        ->orderBy('delivery_date', 'asc')
-                                        ->orderBy('id', 'asc')
-                                        ->first();
-                                }
-
-                                if ($parentBatch) {
-                                    $parentCost = (float)($parentBatch->cost_price ?? 0.00);
-                                    
-                                    // Determine division factor (conversion factor or default 50kg)
-                                    $divisor = (float)($item->product->parent->conversion_factor ?? 50.00);
-                                    if ($divisor <= 0) $divisor = 50.00;
-
-                                    // If parent cost is a full bag price (> 500), convert to per-kilo cost
-                                    $unitCost = ($parentCost > 500) ? ($parentCost / $divisor) : $parentCost;
-                                } else {
-                                    $unitCost = (float)($item->product->cost_price ?? 0.00);
-                                }
                             } else {
-                                // Fallback to earliest batch or product table cost
                                 $earliestBatch = \App\Models\ProductBatch::where('product_id', $item->product_id)
                                     ->orderBy('delivery_date', 'asc')
                                     ->orderBy('id', 'asc')
@@ -978,9 +947,7 @@ class PosCheckout extends Component
                         $itemTotalPrice = $actualUnitPricePaid * $quantity;
                         $saleGrossRevenue += $itemTotalPrice;
 
-                        // 💡 ACCURATE MARGIN ENGINE
                         if ($isKilo) {
-                            // Per Kilo Unit Profit
                             $saleGrossMargin += ($actualUnitPricePaid - $unitCost) * $quantity;
                         } elseif (!empty($item->is_wholesale)) {
                             if ($unitCost > $actualUnitPricePaid) {
@@ -1008,7 +975,6 @@ class PosCheckout extends Component
 
         $todayTransactions = $transactionsLogQuery->orderBy('id', 'desc')->paginate(20, ['*'], 'salesLogPage');
 
-        // Procurement Management System Filtering Logic & Consolidation
         $purchaseBaseQuery = \App\Models\ProductBatch::with([
             'product.stockAdjustments', 
             'supplier'
@@ -1109,11 +1075,9 @@ class PosCheckout extends Component
         ->orderBy('id', 'desc')
         ->paginate(25, ['*'], 'purchasesPage');
 
-        // Checkout Basket Subtotals
         $cartSubtotal = $this->getSubtotalAmount();
         $liveCalculatedTotal = $this->getTotalAmount();
 
-        // Digital transactions logic
         $digitalQuery = \App\Models\DigitalTransaction::where('is_active', true);
 
         if (!empty($this->filter_service)) {
@@ -1163,17 +1127,14 @@ class PosCheckout extends Component
             ->sum('amount');
 
         $totalCashInVolume   = (clone $digitalQuery)->where('service_type', 'gcash_cash_in')->sum('amount');
-        // Updated: Net Cash-Out Volume (Principal minus Fee)
         $totalCashOutVolume  = (float) (clone $digitalQuery)
             ->where('service_type', 'gcash_cash_out')
             ->sum(\Illuminate\Support\Facades\DB::raw('amount - service_fee'));
         $totalELoadVolume    = (clone $digitalQuery)->where('service_type', 'eload')->sum('amount');
 
-        // 📊 PERSISTED RECONCILIATION ENGINE
         $targetReportDate = !empty($this->selected_day) ? $this->selected_day : date('Y-m-d');
         $savedReport = \App\Models\DailyCashReport::where('report_date', $targetReportDate)->first();
 
-        // Auto-fill values from saved report if exists and properties are empty
         if ($savedReport) {
             $this->beginning_cash = $this->beginning_cash ?? $savedReport->beginning_cash;
             $this->payout_expenses = $this->payout_expenses ?? $savedReport->payout_expenses;
@@ -1186,23 +1147,16 @@ class PosCheckout extends Component
         $manualGrocerySales = (float)($this->manual_grocery_sales ?? 0.00);
         $actualCashCounted = (float)($this->actual_cash_on_hand ?? 0.00);
 
-        // Calculated Expected Sales Revenue (Pure Sales)
         $computedTotalExpectedSales = 0.00;
         if ($this->include_retail_rice ?? true) $computedTotalExpectedSales += $this->retailRiceTotal;
         if ($this->include_wholesale_rice ?? true) $computedTotalExpectedSales += $this->wholesaleRiceTotal;
         if ($this->include_other_grocery ?? true) $computedTotalExpectedSales += $this->systemGroceryTotal;
         $computedTotalExpectedSales += $manualGrocerySales;
 
-        // Net Actual Sales Generated = (Cash in Drawer - Float) + Expenses paid from drawer
         $actualNetSalesGenerated = ($actualCashCounted - $beginningCash) + $payoutExpenses;
-
-        // Expected Cash balance left in drawer
         $expectedCashInDrawer = ($beginningCash + $computedTotalExpectedSales) - $payoutExpenses;
-
-        // Over / Short Variance
         $cashVariance = $actualCashCounted - $expectedCashInDrawer;
 
-        // Load historical reports list for comparative review
         $historicalCashReports = \App\Models\DailyCashReport::orderBy('report_date', 'desc')->paginate(10, ['*'], 'reportsPage');
 
         return view('livewire.pos-checkout', [
@@ -1240,7 +1194,6 @@ class PosCheckout extends Component
             'totalCashOutVolume'          => $totalCashOutVolume,
             'totalELoadVolume'            => $totalELoadVolume,
 
-            // Persisted Cash Audit & Reconciliation Variables
             'retailRiceTotal'             => $this->retailRiceTotal,
             'wholesaleRiceTotal'          => $this->wholesaleRiceTotal,
             'systemGroceryTotal'          => $this->systemGroceryTotal,
@@ -1262,7 +1215,6 @@ class PosCheckout extends Component
 
     public function updatedReportsSubTab()
     {
-        // Resets the sales log pagination counter back to page 1 upon filter swaps
         $this->resetPage('salesLogPage');
     }
 
@@ -1272,18 +1224,14 @@ class PosCheckout extends Component
 
         if ($this->sales_filter === 'daily') {
             $query->whereDate('created_at', now()->format('Y-m-d'));
-        } 
-        elseif ($this->sales_filter === 'monthly') {
-            // Use the selected_month (e.g., '2026-05')
+        } elseif ($this->sales_filter === 'monthly') {
             $query->whereYear('created_at', substr($this->selected_month, 0, 4))
                 ->whereMonth('created_at', substr($this->selected_month, 5, 2));
         }
-        // ... add logic for quarterly/yearly
 
         return $query->latest()->paginate(10);
     }
 
-    // 3. New Action: Toggle cancellation state status on a target invoice
     public function cancelSale(int $saleId): void
     {
         $sale = Sale::with('items')->findOrFail($saleId);
@@ -1336,16 +1284,13 @@ class PosCheckout extends Component
         $this->successMessage = "Loaded receipt data for Invoice #" . str_pad($saleId, 6, '0', STR_PAD_LEFT);
     }
 
-    // This auto-calculates the suggested retail price as you type the cost
     public function updatedNewSellingPrice($value)
     {
-        // If it's rice/bulk and the toggle is on, suggest the kilo price
         if ($this->create_retail_variant && (float)$value > 0) {
             $this->new_retail_price = round(((float)$value / 50) + 5, 2);
         }
     }
 
-    // Ensure the retail price field appears if they toggle it ON
     public function updatedCreateRetailVariant($value)
     {
         if ($value && $this->new_selling_price) {
@@ -1353,26 +1298,20 @@ class PosCheckout extends Component
         }
     }
 
-    /**
-     * Unified Handler to Register or Update Product Records
-     */
     public function saveProductRegistryEntry()
     {
-        // 🚀 FAST ENTRY FIX: If SKU is blank during creation, auto-generate a unique temporary barcode
         if (!$this->is_edit_mode && empty(trim($this->new_sku))) {
             $this->new_sku = 'TEMP-' . time() . '-' . rand(10, 99);
         }
 
-        // 1. AUTO-CALCULATION
         if ($this->new_cost_per_box > 0 && $this->new_items_per_box > 0) {
-            $this->new_cost = (float)$this->new_cost_per_box / (float)$this->new_items_per_box;
+            $this->new_cost = ((float)$this->new_cost_per_box > 500)
+                ? round((float)$this->new_cost_per_box / (float)$this->new_items_per_box, 2)
+                : (float)$this->new_cost_per_box;
         }
 
-        // 2. VALIDATION
         $isEdit = $this->is_edit_mode && !empty($this->editing_product_id);
         $isRiceProduct = ($this->new_category_id == 1) || str_contains(strtolower($this->new_name), 'rice');
-
-        // Determine if wholesale pricing is actively configured
         $hasWholesalePrice = !empty($this->new_wholesale_price) && $this->new_wholesale_price > 0;
 
         $this->validate([
@@ -1398,40 +1337,56 @@ class PosCheckout extends Component
                 : null;
 
             $batchWholesalePrice = $hasWholesalePrice ? (float)$this->new_wholesale_price : null;
+            $targetDeliveryDate  = $this->new_delivery_date ?? now()->format('Y-m-d');
+            $targetSupplierId    = $this->supplier_id ?: null;
 
             if ($isEdit) {
-                // --- UPDATE EXISTING ---
                 $mainProduct = Product::findOrFail($this->editing_product_id);
                 $oldStock = $mainProduct->stock_level;
 
                 $quantityAdded = (float)($this->new_stock_to_add ?? 0);
                 $newCalculatedStock = $oldStock + $quantityAdded;
 
-                // 1. Update the Main Product Entry
-                $mainProduct->update([
-                    'sku'                 => $this->new_sku,
-                    'name'                => $this->new_name,
-                    'category_id'         => $this->new_category_id,
-                    'cost_price'          => (float)$this->new_cost,
-                    'selling_price'       => (float)$this->new_selling_price,
-                    'wholesale_price'     => $batchWholesalePrice,
-                    'wholesale_qty'       => $finalWholesaleQty,
-                    'stock_level'         => $newCalculatedStock,
-                    'low_stock_threshold' => $this->new_threshold,
-                    'supplier_id'         => $this->supplier_id ?: null,
-                    'delivery_date'       => $this->new_delivery_date,
-                ]);
+                $latestDeliveryDate = $mainProduct->batches()->max('delivery_date');
+                $isBackdatedOlderBatch = $latestDeliveryDate && ($targetDeliveryDate < $latestDeliveryDate);
 
-                // 2. Process Batch Updates / Creations
-                $targetDeliveryDate = $this->new_delivery_date ?? now()->format('Y-m-d');
-                $targetSupplierId   = $this->supplier_id ?: null;
+                ProductPriceHistory::create([
+                    'product_id'        => $mainProduct->id,
+                    'old_cost_price'    => $mainProduct->cost_price,
+                    'new_cost_price'    => (float)$this->new_cost,
+                    'old_selling_price' => $mainProduct->selling_price,
+                    'new_selling_price' => (float)$this->new_selling_price,
+                    'reason'            => $isBackdatedOlderBatch
+                        ? "Backdated delivery recorded ({$targetDeliveryDate})"
+                        : "Price recorded on delivery ({$targetDeliveryDate})",
+                    'created_at'        => $targetDeliveryDate . ' ' . now()->format('H:i:s'),
+                    'updated_at'        => now(),
+                ]);
 
                 $isSameContext = ($targetDeliveryDate === $mainProduct->getOriginal('delivery_date')) &&
                                  ($targetSupplierId == $mainProduct->getOriginal('supplier_id')) &&
                                  ($this->new_category_id == $mainProduct->getOriginal('category_id'));
 
+                $updatePayload = [
+                    'sku'                 => $this->new_sku,
+                    'name'                => $this->new_name,
+                    'category_id'         => $this->new_category_id,
+                    'stock_level'         => $newCalculatedStock,
+                    'low_stock_threshold' => $this->new_threshold,
+                ];
+
+                if (!$isBackdatedOlderBatch) {
+                    $updatePayload['cost_price']      = (float)$this->new_cost;
+                    $updatePayload['selling_price']   = (float)$this->new_selling_price;
+                    $updatePayload['wholesale_price'] = $batchWholesalePrice;
+                    $updatePayload['wholesale_qty']   = $finalWholesaleQty;
+                    $updatePayload['supplier_id']     = $targetSupplierId;
+                    $updatePayload['delivery_date']   = $targetDeliveryDate;
+                }
+
+                $mainProduct->update($updatePayload);
+
                 if ($isSameContext) {
-                    // 🔄 SAME CONTEXT: Match and update the active batch entry
                     $existingBatch = $mainProduct->batches()
                         ->where('delivery_date', $targetDeliveryDate)
                         ->where('supplier_id', $targetSupplierId)
@@ -1461,7 +1416,6 @@ class PosCheckout extends Component
                         ]);
                     }
                 } else {
-                    // ➕ DIFFERENT CONTEXT: Create standalone batch entry to preserve historical pricing
                     $mainProduct->batches()->create([
                         'supplier_id'     => $targetSupplierId,
                         'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
@@ -1477,7 +1431,6 @@ class PosCheckout extends Component
 
                 session()->flash('message', 'Product updated successfully.');
             } else {
-                // --- CREATE NEW PRODUCT REGISTRY ENTRY ---
                 $quantityAdded = (float)$this->new_stock;
 
                 $mainProduct = Product::create([
@@ -1490,14 +1443,25 @@ class PosCheckout extends Component
                     'wholesale_qty'       => $finalWholesaleQty,
                     'stock_level'         => $quantityAdded,
                     'low_stock_threshold' => $this->new_threshold,
-                    'supplier_id'         => $this->supplier_id ?: null,
-                    'delivery_date'       => $this->new_delivery_date,
+                    'supplier_id'         => $targetSupplierId,
+                    'delivery_date'       => $targetDeliveryDate,
                     'is_weighed'          => false,
+                ]);
+
+                ProductPriceHistory::create([
+                    'product_id'        => $mainProduct->id,
+                    'old_cost_price'    => 0,
+                    'new_cost_price'    => (float)$this->new_cost,
+                    'old_selling_price' => 0,
+                    'new_selling_price' => (float)$this->new_selling_price,
+                    'reason'            => "Initial registration ({$targetDeliveryDate})",
+                    'created_at'        => $targetDeliveryDate . ' ' . now()->format('H:i:s'),
+                    'updated_at'        => now(),
                 ]);
 
                 if ($quantityAdded > 0) {
                     $mainProduct->batches()->create([
-                        'supplier_id'     => $this->supplier_id ?: null,
+                        'supplier_id'     => $targetSupplierId,
                         'cost_per_box'    => !empty($this->new_cost_per_box) ? (float)$this->new_cost_per_box : null,
                         'items_per_box'   => !empty($this->new_items_per_box) ? (int)$this->new_items_per_box : null,
                         'num_boxes'       => !empty($this->num_boxes) ? (int)$this->num_boxes : null,
@@ -1505,41 +1469,78 @@ class PosCheckout extends Component
                         'selling_price'   => (float)$this->new_selling_price,
                         'wholesale_price' => $batchWholesalePrice,
                         'quantity_added'  => $quantityAdded,
-                        'delivery_date'   => $this->new_delivery_date ?? now()->format('Y-m-d'),
+                        'delivery_date'   => $targetDeliveryDate,
                     ]);
                 }
 
                 session()->flash('message', 'New product created successfully.');
             }
 
-            // --- RETAIL VARIANT LOGIC ---
             if ($this->create_retail_variant && $mainProduct) {
                 $retailProduct = Product::where('parent_id', $mainProduct->id)->first();
+                $isNewRetail = false;
 
                 if (!$retailProduct) {
                     $retailProduct = new Product();
                     $retailProduct->parent_id = $mainProduct->id;
                     $retailProduct->stock_level = 0.00;
                     $retailProduct->low_stock_threshold = 10;
+                    $isNewRetail = true;
                 }
 
-                $retailProduct->fill([
-                    'category_id'       => $mainProduct->category_id,
-                    'name'              => $mainProduct->name . ' (Retail/Kilo)',
-                    'sku'               => 'KILO-' . $mainProduct->sku,
-                    'is_weighed'        => true,
-                    'conversion_factor' => 50,
-                    'cost_price'        => (float)$mainProduct->cost_price / 50,
-                    'selling_price'     => (float)$this->new_retail_price,
-                    'supplier_id'       => $mainProduct->supplier_id,
-                    'delivery_date'     => $mainProduct->delivery_date,
-                ]);
+                $divisor        = (float)($mainProduct->conversion_factor > 0 ? $mainProduct->conversion_factor : 50);
+                $rawCost        = (float)$this->new_cost;
+                $newKiloCost    = ($rawCost > 500) ? round($rawCost / $divisor, 2) : $rawCost;
+                $newKiloSelling = (float)$this->new_retail_price;
 
-                $retailProduct->save();
+                $latestRecordedDate = $retailProduct->exists
+                    ? ProductPriceHistory::where('product_id', $retailProduct->id)->max(\DB::raw('DATE(created_at)'))
+                    : null;
+                $isBackdatedOlderRate = $latestRecordedDate && ($targetDeliveryDate < $latestRecordedDate);
+
+                if ($isNewRetail || !$isBackdatedOlderRate) {
+                    $oldKiloCost    = $isNewRetail ? 0 : (float)$retailProduct->cost_price;
+                    $oldKiloSelling = $isNewRetail ? 0 : (float)$retailProduct->selling_price;
+
+                    $retailProduct->fill([
+                        'category_id'       => $mainProduct->category_id,
+                        'name'              => $mainProduct->name . ' (Retail/Kilo)',
+                        'sku'               => 'KILO-' . $mainProduct->sku,
+                        'is_weighed'        => true,
+                        'conversion_factor' => $divisor,
+                        'cost_price'        => $newKiloCost,
+                        'selling_price'     => $newKiloSelling,
+                        'supplier_id'       => $targetSupplierId,
+                        'delivery_date'     => $targetDeliveryDate,
+                    ]);
+
+                    $retailProduct->save();
+
+                    ProductPriceHistory::create([
+                        'product_id'        => $retailProduct->id,
+                        'old_cost_price'    => $oldKiloCost,
+                        'new_cost_price'    => $newKiloCost,
+                        'old_selling_price' => $oldKiloSelling,
+                        'new_selling_price' => $newKiloSelling,
+                        'reason'            => "Kilo retail rate on ({$targetDeliveryDate})",
+                        'created_at'        => $targetDeliveryDate . ' ' . now()->format('H:i:s'),
+                        'updated_at'        => now(),
+                    ]);
+                } elseif ($retailProduct->exists) {
+                    ProductPriceHistory::create([
+                        'product_id'        => $retailProduct->id,
+                        'old_cost_price'    => $retailProduct->cost_price,
+                        'new_cost_price'    => $newKiloCost,
+                        'old_selling_price' => $retailProduct->selling_price,
+                        'new_selling_price' => $newKiloSelling,
+                        'reason'            => "Backdated kilo retail rate ({$targetDeliveryDate})",
+                        'created_at'        => $targetDeliveryDate . ' ' . now()->format('H:i:s'),
+                        'updated_at'        => now(),
+                    ]);
+                }
             }
         });
 
-        // Reset Form Fields
         $this->reset([
             'new_sku', 'new_name', 'new_cost', 'new_selling_price', 'new_wholesale_price', 'new_wholesale_qty',
             'new_stock', 'new_stock_to_add', 'new_threshold', 'supplier_id',
@@ -1592,7 +1593,7 @@ class PosCheckout extends Component
                 ->orderByDesc('id')
                 ->first();
 
-            if ($latestBatch) {
+            if ($latestBatch && !$product->is_weighed && (float)$latestBatch->cost_per_box > 500) {
                 $this->new_cost_per_box  = $latestBatch->cost_per_box;
                 $this->new_items_per_box = $latestBatch->items_per_box;
                 $this->num_boxes          = $latestBatch->num_boxes;
@@ -1656,7 +1657,7 @@ class PosCheckout extends Component
             ->orderByDesc('id')
             ->first();
 
-        if ($latestBatch) {
+        if ($latestBatch && !$product->is_weighed && (float)$latestBatch->cost_per_box > 500) {
             $this->new_cost_per_box  = $latestBatch->cost_per_box;
             $this->new_items_per_box = $latestBatch->items_per_box;
             $this->num_boxes          = $latestBatch->num_boxes;
@@ -1664,6 +1665,18 @@ class PosCheckout extends Component
             $this->new_cost_per_box  = null;
             $this->new_items_per_box = null;
             $this->num_boxes          = null;
+        }
+
+        $retailVariant = Product::where('parent_id', $product->id)
+            ->orWhere('sku', 'KILO-' . $product->sku)
+            ->first();
+
+        if ($retailVariant) {
+            $this->create_retail_variant = true;
+            $this->new_retail_price = $retailVariant->selling_price;
+        } else {
+            $this->create_retail_variant = false;
+            $this->new_retail_price = null;
         }
 
         $this->dispatch('focus-barcode');
@@ -1683,7 +1696,7 @@ class PosCheckout extends Component
     {
         $this->validate([
             'audit_new_stock_value' => 'required|numeric|min:0',
-            'audit_delivery_date'   => 'required|date|before_or_equal:today', // Safeguard against accidental future-dating logs
+            'audit_delivery_date'   => 'required|date|before_or_equal:today',
             'audit_remarks_message' => 'required|string|min:4',
         ]);
 
@@ -1693,7 +1706,6 @@ class PosCheckout extends Component
             $newStock = (float)$this->audit_new_stock_value; 
             $delta = $newStock - $oldStock;
 
-            // 1. Log adjustment in StockAdjustment table
             StockAdjustment::create([
                 'product_id' => $product->id,
                 'old_stock'  => $oldStock,
@@ -1702,7 +1714,6 @@ class PosCheckout extends Component
                 'remarks'    => $this->audit_remarks_message,
             ]);
 
-            // 2. Update stock level without modifying delivery batch records
             $product->update(['stock_level' => $newStock]);
         });
 
@@ -1721,17 +1732,16 @@ class PosCheckout extends Component
         $this->new_cost = 0;
         $this->profit_margin_percent = 0;
         $this->new_selling_price = 0; 
-        $this->new_wholesale_price = 0; // Added: Reset wholesale price
+        $this->new_wholesale_price = 0;
         $this->new_stock = 0;
         $this->new_stock_to_add = 0;
         $this->new_threshold = 5;
         $this->supplier_name = '';
         $this->is_edit_mode = false;
         $this->editing_product_id = null;
-        $this->new_delivery_date = null; // Included for completeness
+        $this->new_delivery_date = null;
     }
 
-    // this is for the scanning of barcode product and add to Cart directly
     public function scanAndAddToCart()
     {
         $sku = trim($this->search);
@@ -1740,7 +1750,6 @@ class PosCheckout extends Component
             return;
         }
 
-        // Find product
         $product = Product::where('sku', $sku)->first();
 
         if (!$product) {
@@ -1749,23 +1758,18 @@ class PosCheckout extends Component
             return;
         }
 
-        // Call the unified add-to-cart logic
         $this->addToCart($product->id, 1);
 
-        // Clear search and reset state
         $this->search = ''; 
         $this->errorMessage = '';
         
-        // Trigger JS focus event to keep scanner active
         $this->dispatch('focus-barcode-input');
     }
 
     public function exportToExcel()
     {
-        // Initialize query baselines matching your exact configuration
         $salesQuery = \App\Models\Sale::with(['items.product']);
 
-        // Apply exact same filter constraints based on user choice
         switch ($this->sales_filter) {
             case 'daily':
                 $targetDay = !empty($this->selected_day) ? $this->selected_day : date('Y-m-d');
@@ -1801,10 +1805,8 @@ class PosCheckout extends Component
                 break;
         }
 
-        // Apply the exact same conditional visibility parameters used on the main dashboard cards
         $filteredSalesMetrics = (clone $salesQuery)->where('is_cancelled', false)->get();
 
-        // Stream and download directly as an Excel-readable spreadsheet file
         $headers = [
             "Content-type"        => "text/csv",
             "Content-Disposition" => "attachment; filename={$filename}",
@@ -1816,10 +1818,8 @@ class PosCheckout extends Component
         $callback = function() use ($filteredSalesMetrics) {
             $file = fopen('php://output', 'w');
             
-            // Add Excel BOM to format the Philippine Peso symbols (₱) beautifully
             fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
 
-            // Column Header Layout
             fputcsv($file, ['Invoice Receipt ID', 'Date & Timestamp', 'Purchased Items Breakdown', 'Net Collection Revenue (₱)', 'Discounts Awarded (₱)', 'Actual Net Profit (₱)']);
 
             $accumulatedRevenue = 0.00;
@@ -1834,21 +1834,17 @@ class PosCheckout extends Component
                     $qty = (float)$item->quantity;
                     $itemDetails[] = ($item->product_name ?? ($item->product->name ?? 'Item')) . " (×{$qty})";
                     
-                    // --- EXACT ACTUAL PROFIT CALCULATION PATTERN MATCH ---
                     if ($item->product) {
                         $unitCost = (float)$item->product->cost_price;
                         $unitSelling = (float)$item->product->selling_price; 
 
-                        // Math: (Selling Price - Cost Price) * Qty Sold
                         $itemNetProfit = ($unitSelling - $unitCost) * $qty;
                         $grossSaleMargin += $itemNetProfit;
                     }
                 }
 
-                // Exact Net Profit = Total item profit minus the overall receipt discount
                 $exactSaleNetProfit = $grossSaleMargin - (float)$sale->discount;
 
-                // Update bottom summary trackers
                 $accumulatedRevenue += (float)$sale->total_amount;
                 $accumulatedDiscounts += (float)$sale->discount;
                 $accumulatedProfit += $exactSaleNetProfit;
@@ -1863,10 +1859,8 @@ class PosCheckout extends Component
                 ]);
             }
 
-            // Structural visual spacer row
             fputcsv($file, []);
 
-            // Bottom Summary Metric Row mapping your 4 display cards identically
             fputcsv($file, [
                 'GRAND FINANCIAL SUMMARY', 
                 '', 
@@ -1902,7 +1896,6 @@ class PosCheckout extends Component
     public function saveCategory()
     {
         $this->validate([
-            // Ensures category name is unique, ignoring current ID if editing
             'category_name' => 'required|string|max:255|unique:categories,name,' . $this->category_id,
         ], [
             'category_name.unique' => 'This category segment already exists.',
@@ -1919,7 +1912,6 @@ class PosCheckout extends Component
 
     public function deleteCategory($id)
     {
-        // Prevent deletion if products are attached
         $category = \App\Models\Category::findOrFail($id);
         if (\App\Models\Product::where('category_id', $id)->exists()) {
             session()->flash('settings_error', 'Cannot delete category. It is tied to existing items.');
@@ -1942,14 +1934,14 @@ class PosCheckout extends Component
             $this->supplier_contact = $supplier->contact_person;
             $this->supplier_phone = $supplier->phone;
             $this->supplier_address = $supplier->address;
-            $this->supplier_remarks = $supplier->remarks; // Load field value from DB
+            $this->supplier_remarks = $supplier->remarks;
         } else {
             $this->supplier_id = null;
             $this->supplier_name = '';
             $this->supplier_contact = '';
             $this->supplier_phone = '';
             $this->supplier_address = '';
-            $this->supplier_remarks = ''; // Initialize blank state on create requests
+            $this->supplier_remarks = '';
         }
         $this->show_supplier_modal = true;
     }
@@ -1961,7 +1953,7 @@ class PosCheckout extends Component
             'supplier_contact' => 'nullable|string|max:255',
             'supplier_phone' => 'nullable|string|max:255',
             'supplier_address' => 'nullable|string',
-            'supplier_remarks' => 'nullable|string|max:1000', // Added safety validation rules
+            'supplier_remarks' => 'nullable|string|max:1000',
         ], [
             'supplier_name.unique' => 'This supplier is already registered in the library.',
         ]);
@@ -1973,7 +1965,7 @@ class PosCheckout extends Component
                 'contact_person' => $this->supplier_contact,
                 'phone' => $this->supplier_phone,
                 'address' => $this->supplier_address,
-                'remarks' => $this->supplier_remarks ? trim($this->supplier_remarks) : null, // Handle null context mapping smoothly
+                'remarks' => $this->supplier_remarks ? trim($this->supplier_remarks) : null,
             ]
         );
 
@@ -1988,7 +1980,6 @@ class PosCheckout extends Component
         session()->flash('settings_success', 'Supplier record removed safely.');
     }
 
-    // Add this method to handle fetching history and opening the modal
     public function viewHistory($productId)
     {
         $this->selectedProductForHistory = \App\Models\Product::with([
@@ -2021,36 +2012,26 @@ class PosCheckout extends Component
         $amount = (float)$this->digital_amount;
         $fee    = (float)$this->digital_fee; 
 
-        // Determine balance changes dynamically based on selection layout type
         $cashChange  = 0.00;
         $gcashChange = 0.00;
 
         if ($this->digital_service_type === 'gcash_cash_in') {
-            // Customer gives you cash (+Principal +Fee), your app balance goes down (-Principal)
             $cashChange  = $amount + $fee;
             $gcashChange = -$amount;
         } elseif ($this->digital_service_type === 'gcash_cash_out') {
-            // Customer sends you app money (+Principal), you pay cash from register (-Principal), they pay fee in cash (+Fee)
             $cashChange  = -$amount + $fee;
             $gcashChange = $amount;
         } elseif ($this->digital_service_type === 'eload') {
-            // Customer gives you cash (+Principal +Fee), your distributor sim wallet goes down (-Principal)
             $cashChange  = $amount + $fee;
             $gcashChange = -$amount; 
         } elseif ($this->digital_service_type === 'drawer_to_gcash_refill') {
-            // 🔄 INTERNAL REFILL BALANCE LOGIC (Cash ➡️ GCash):
-            // The cash drawer drops by both the targeted principal and the extra transfer fee paid to the agent.
-            // The digital GCash wallet increases by exactly the principal amount funded.
             $cashChange  = -($amount + $fee);
             $gcashChange = $amount;
-            $fee         = 0.00; // Do not count provider cost as store operational revenue
+            $fee         = 0.00;
         } elseif ($this->digital_service_type === 'gcash_to_drawer_refill') {
-            // 🔄 INTERNAL REFILL BALANCE LOGIC (GCash ➡️ Cash):
-            // Your physical drawer receives the absolute exact principal cash amount brought back.
-            // Your digital GCash wallet is reduced by both the principal withdrawn AND the withdrawal fee.
             $cashChange  = $amount;
             $gcashChange = -($amount + $fee);
-            $fee         = 0.00; // Do not count provider withdrawal charge as store operational revenue
+            $fee         = 0.00;
         }
 
         $dataPayload = [
@@ -2073,7 +2054,6 @@ class PosCheckout extends Component
             session()->flash('digital_success', 'Commit service log entry successful!');
         }
 
-        // Clear and reset form state back to creation mode
         $this->cancelTxEdit();
     }
 
@@ -2082,7 +2062,7 @@ class PosCheckout extends Component
         $this->validate([
             'inject_type' => 'required|in:cash,gcash',
             'inject_amount' => 'required|numeric|min:1',
-            'digital_date' => 'required|date', // Validate custom date
+            'digital_date' => 'required|date',
         ]);
 
         $amount = (float)$this->inject_amount;
@@ -2095,11 +2075,11 @@ class PosCheckout extends Component
             'gcash_balance_change' => $this->inject_type === 'gcash' ? $amount : 0.00,
             'reference_number' => 'CAPITAL_INJECTION',
             'customer_phone' => null,
-            'logged_at' => $this->digital_date . ' ' . now()->format('H:i:s'), // 👈 Saves user date with current time
+            'logged_at' => $this->digital_date . ' ' . now()->format('H:i:s'),
         ]);
 
         $this->reset(['inject_amount']);
-        $this->digital_date = now()->format('Y-m-d'); // Reset date back to today
+        $this->digital_date = now()->format('Y-m-d');
         session()->flash('capital_success', 'Capital successfully backtracked into history log!');
     }
 
@@ -2113,7 +2093,7 @@ class PosCheckout extends Component
         $this->digital_fee          = $tx->service_fee;
         $this->digital_phone        = $tx->customer_phone;
         $this->digital_ref          = $tx->reference_number;
-        $this->digital_date         = \Carbon\Carbon::parse($tx->logged_at)->format('Y-m-d'); // 👈 Load recorded date
+        $this->digital_date         = \Carbon\Carbon::parse($tx->logged_at)->format('Y-m-d');
         
         $this->is_edit_mode = true;
     }
@@ -2124,18 +2104,15 @@ class PosCheckout extends Component
             'editing_tx_id', 'is_edit_mode', 'digital_service_type', 
             'digital_amount', 'digital_fee', 'digital_phone', 'digital_ref'
         ]);
-        $this->digital_date = now()->format('Y-m-d'); // 👈 Reset to today
+        $this->digital_date = now()->format('Y-m-d');
         $this->digital_service_type = 'gcash_cash_in';
     }
 
     public function archiveDigitalTransaction($id)
     {
         $tx = \App\Models\DigitalTransaction::findOrFail($id);
-        
-        // Flip active status to false (Archived)
         $tx->update(['is_active' => false]);
 
-        // If you happen to be editing the entry you just archived, reset the form
         if ($this->editing_tx_id === $id) {
             $this->cancelTxEdit();
         }
@@ -2143,8 +2120,6 @@ class PosCheckout extends Component
         session()->flash('digital_success', 'Transaction successfully archived. Running metrics re-balanced.');
     }
 
-
-    // hide products from alert tab
     public function dismissFromAlerts(int $productId): void
     {
         $product = \App\Models\Product::find($productId);
@@ -2167,7 +2142,6 @@ class PosCheckout extends Component
 
     public function downloadDatabaseBackup(): StreamedResponse
     {
-        // 1. Enforce that this system only runs against MySQL configurations
         if (config('database.default') !== 'mysql') {
             session()->flash('settings_error', 'System utility mismatch: Active driver is not MySQL.');
             return redirect()->back();
@@ -2175,16 +2149,13 @@ class PosCheckout extends Component
 
         $filename = 'backup-' . config('database.connections.mysql.database') . '-' . now()->format('Y-m-d-His') . '.sql';
 
-        // 2. Return a streamed response to handle heavy data transfers without hitting memory limits
         return response()->streamDownload(function () {
             $pdo = DB::connection()->getPdo();
             
-            // Disable foreign key checks at the top of the SQL file for clean restoration later
             echo "-- Yanrie Mini Mart - Automated Database System Backup\n";
             echo "-- Generated: " . now()->toDateTimeString() . "\n";
             echo "SET FOREIGN_KEY_CHECKS=0;\n\n";
 
-            // Fetch all tables present in the current database matching the configuration
             $tables = [];
             $query = $pdo->query('SHOW TABLES');
             while ($row = $query->fetch(\PDO::FETCH_NUM)) {
@@ -2197,14 +2168,12 @@ class PosCheckout extends Component
                 echo "-- ------------------------------------------------------\n";
                 echo "DROP TABLE IF EXISTS `{$table}`;\n";
 
-                // Fetch the exact layout schema blueprint for the table
                 $tableSchemaQuery = $pdo->query("SHOW CREATE TABLE `{$table}`");
                 $tableSchema = $tableSchemaQuery->fetch(\PDO::FETCH_ASSOC);
                 echo $tableSchema['Create Table'] . ";\n\n";
 
                 echo "-- Dumping data for table `{$table}`\n";
                 
-                // Stream the table data row-by-row
                 $dataQuery = $pdo->query("SELECT * FROM `{$table}`");
                 while ($row = $dataQuery->fetch(\PDO::FETCH_ASSOC)) {
                     $keys = array_map(fn($key) => "`{$key}`", array_keys($row));
@@ -2218,18 +2187,11 @@ class PosCheckout extends Component
                 echo "\n\n";
             }
 
-            // Re-enable validation constraints at the end of execution
             echo "SET FOREIGN_KEY_CHECKS=1;\n";
         }, $filename, [
             'Content-Type' => 'application/sql',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ]);
-    }
-
-    // Local scope to easily get active items: Product::active()->get()
-    public function scopeActive(Builder $query): Builder
-    {
-        return $query->where('is_active', 1);
     }
 
     public function archiveProduct($id)
@@ -2240,18 +2202,15 @@ class PosCheckout extends Component
         session()->flash('message', 'Product moved to archives successfully.');
     }
 
-    // Auto-calculate suggested payout when user changes target period or date
     public function updatedWithdrawTargetMonth() { $this->calculateWithdrawalSuggestedAmount(); }
     public function updatedWithdrawTargetDate() { $this->calculateWithdrawalSuggestedAmount(); }
     public function updatedWithdrawPeriodType() { $this->calculateWithdrawalSuggestedAmount(); }
 
     public function calculateWithdrawalSuggestedAmount()
     {
-        // 1. Build base query matching your top card exact filters
         $query = \App\Models\DigitalTransaction::where('is_active', true)
             ->where('service_type', '!=', 'fee_withdrawal');
 
-        // 2. Apply target timeframe scope
         if ($this->withdraw_period_type === 'daily') {
             $query->whereDate('logged_at', $this->withdraw_target_date);
         } else {
@@ -2260,23 +2219,17 @@ class PosCheckout extends Component
                 ->whereMonth('logged_at', $carbonMonth->month);
         }
 
-        // 3. Gross service fees earned during period
         $grossFees = $query->sum('service_fee');
 
-        // 4. Subtract any prior withdrawals already recorded for this specific period
         $alreadyWithdrawn = \App\Models\DigitalTransaction::where('is_active', true)
             ->where('service_type', 'fee_withdrawal')
             ->where('withdrawal_period_type', $this->withdraw_period_type)
             ->where('withdrawal_period_target', $this->withdraw_period_type === 'daily' ? $this->withdraw_target_date : $this->withdraw_target_month)
             ->sum('amount');
 
-        // 5. Final available fee margin
         $this->fee_withdraw_amount = max(0, $grossFees - $alreadyWithdrawn);
     }
 
-    /**
-     * Submit Payout / Fee Withdrawal
-     */
     public function withdrawCollectedFees()
     {
         $this->validate([
@@ -2290,7 +2243,6 @@ class PosCheckout extends Component
 
         $isCash = $this->withdraw_source === 'cash_drawer';
         
-        // Human-readable reference label
         if ($this->withdraw_period_type === 'daily') {
             $periodLabel = Carbon::parse($this->withdraw_target_date)->format('M d, Y');
             $targetValue = $this->withdraw_target_date;
@@ -2327,20 +2279,13 @@ class PosCheckout extends Component
         $payoutExpenses = (float) ($this->payout_expenses ?? 0);
         $actualCash = (float) ($this->actual_cash_on_hand ?? 0);
 
-        // 1. Total System/Manual Expected Sales (Revenue only, excluding Beginning Cash Float)
         $computedTotalExpectedSales = 0.00;
         if ($this->include_retail_rice ?? true) $computedTotalExpectedSales += $this->retailRiceTotal;
         if ($this->include_wholesale_rice ?? true) $computedTotalExpectedSales += $this->wholesaleRiceTotal;
         if ($this->include_other_grocery ?? true) $computedTotalExpectedSales += $this->systemGroceryTotal;
         $computedTotalExpectedSales += $manualGrocery;
 
-        // 2. Calculate Actual Net Sales collected in the drawer (Actual Cash - Float + Expenses paid out)
-        $actualNetSalesCollected = ($actualCash - $beginningCash) + $payoutExpenses;
-
-        // 3. Expected Total Cash in Drawer at End of Day
         $expectedCashInDrawer = $beginningCash + $computedTotalExpectedSales - $payoutExpenses;
-
-        // 4. Variance (Actual Net Sales vs Expected Sales OR Actual Cash vs Expected Cash)
         $cashVariance = $actualCash - $expectedCashInDrawer;
 
         \App\Models\DailyCashReport::updateOrCreate(
@@ -2349,9 +2294,9 @@ class PosCheckout extends Component
                 'beginning_cash'          => $beginningCash,
                 'retail_rice_sales'       => $this->retailRiceTotal,
                 'wholesale_rice_sales'    => $this->wholesaleRiceTotal,
-                'system_grocery_sales'   => $this->systemGroceryTotal,
+                'system_grocery_sales'    => $this->systemGroceryTotal,
                 'manual_grocery_sales'    => $manualGrocery,
-                'total_expected_sales'    => $computedTotalExpectedSales, // Pure Sales
+                'total_expected_sales'    => $computedTotalExpectedSales,
                 'payout_expenses'         => $payoutExpenses,
                 'expected_cash_in_drawer' => $expectedCashInDrawer,
                 'actual_cash_counted'     => $actualCash,
@@ -2363,12 +2308,10 @@ class PosCheckout extends Component
         session()->flash('message', 'Daily cash report saved successfully for ' . $targetDay);
     }
 
-    // Edit historical report: loads data into the active inputs
     public function editDailyCashReport($id)
     {
         $report = \App\Models\DailyCashReport::findOrFail($id);
 
-        // Sync selected date and inputs
         $this->selected_day = $report->report_date;
         $this->beginning_cash = $report->beginning_cash;
         $this->payout_expenses = $report->payout_expenses;
@@ -2378,14 +2321,12 @@ class PosCheckout extends Component
         session()->flash('message', "Loaded reconciliation report for {$report->report_date} for editing.");
     }
 
-    // Delete historical report
     public function deleteDailyCashReport($id)
     {
         $report = \App\Models\DailyCashReport::findOrFail($id);
         $deletedDate = $report->report_date;
         $report->delete();
 
-        // Reset inputs if the deleted report was currently selected
         if ($this->selected_day === $deletedDate) {
             $this->beginning_cash = null;
             $this->payout_expenses = null;
@@ -2396,4 +2337,142 @@ class PosCheckout extends Component
         session()->flash('message', "Daily cash report for {$deletedDate} deleted successfully.");
     }
 
+    /**
+     * Resolves the effective pricing of a product for a specific target date (YYYY-MM-DD),
+     * ensuring wholesale_price falls back to the product's active wholesale_price if null on the batch.
+     */
+    public function getHistoricalPricingForDate(Product $product, string $targetDate): array
+    {
+        $pricing = $product->getPricingForDate($targetDate);
+
+        if (empty($pricing['wholesale_price']) && $product->wholesale_price !== null && (float)$product->wholesale_price > 0) {
+            $pricing['wholesale_price'] = (float)$product->wholesale_price;
+        }
+
+        return $pricing;
+    }
+
+    public function updatedTransactionDate($value)
+    {
+        if (empty($value) || empty($this->cart)) {
+            return;
+        }
+
+        foreach ($this->cart as $index => $item) {
+            $product = Product::find($item['id']);
+            if (!$product) continue;
+
+            $historical = $this->getHistoricalPricingForDate($product, $value);
+
+            $this->cart[$index]['retail_price'] = $historical['selling_price'];
+            $this->cart[$index]['wholesale_price'] = $historical['wholesale_price'];
+
+            $mode = $item['price_mode'] ?? 'retail';
+            if ($mode === 'wholesale' && !empty($historical['wholesale_price'])) {
+                $this->cart[$index]['price'] = $historical['wholesale_price'];
+            } else {
+                $this->cart[$index]['price'] = $historical['selling_price'];
+            }
+        }
+    }
+
+    public function editBatch($batchId)
+    {
+        $batch = \App\Models\ProductBatch::with('product')->findOrFail($batchId);
+
+        $this->edit_batch_id = $batch->id;
+        $this->edit_batch_product_name = $batch->product->name ?? 'Unknown Product';
+        $this->edit_batch_delivery_date = $batch->delivery_date
+            ? \Carbon\Carbon::parse($batch->delivery_date)->format('Y-m-d')
+            : now()->format('Y-m-d');
+        $this->edit_batch_supplier_id = $batch->supplier_id ?? '';
+        $this->edit_batch_cost_per_box = $batch->cost_per_box ?? 0;
+        $this->edit_batch_items_per_box = $batch->items_per_box ?? 1;
+        $this->edit_batch_num_boxes = $batch->num_boxes ?? 1;
+        $this->edit_batch_quantity_added = $batch->quantity_added;
+        $this->edit_batch_cost_price = $batch->cost_price ?? 0;
+        $this->edit_batch_selling_price = $batch->selling_price ?? ($batch->product->selling_price ?? 0);
+        $this->edit_batch_wholesale_price = $batch->wholesale_price ?? ($batch->product->wholesale_price ?? null);
+
+        $this->show_edit_batch_modal = true;
+    }
+
+    // --- Auto-recalculate Qty & Unit Cost when Pack inputs change ---
+    public function updatedEditBatchCostPerBox() { $this->recalculateEditBatch(); }
+    public function updatedEditBatchItemsPerBox() { $this->recalculateEditBatch(); }
+    public function updatedEditBatchNumBoxes() { $this->recalculateEditBatch(); }
+
+    protected function recalculateEditBatch()
+    {
+        $itemsPerBox = (float) $this->edit_batch_items_per_box;
+        $numBoxes = (float) $this->edit_batch_num_boxes;
+        $costPerBox = (float) $this->edit_batch_cost_per_box;
+
+        if ($itemsPerBox > 0 && $numBoxes > 0) {
+            $this->edit_batch_quantity_added = $itemsPerBox * $numBoxes;
+        }
+        if ($costPerBox > 0 && $itemsPerBox > 0) {
+            $this->edit_batch_cost_price = round($costPerBox / $itemsPerBox, 2);
+        }
+    }
+
+    // --- Save Changes & Sync Product Stock Level ---
+    public function updateBatch()
+    {
+        $this->validate([
+            'edit_batch_delivery_date' => 'required|date',
+            'edit_batch_quantity_added' => 'required|numeric|min:0.01',
+            'edit_batch_cost_price' => 'required|numeric|min:0',
+            'edit_batch_selling_price' => 'required|numeric|min:0',
+        ]);
+
+        \DB::transaction(function () {
+            $batch = \App\Models\ProductBatch::findOrFail($this->edit_batch_id);
+            $product = \App\Models\Product::lockForUpdate()->findOrFail($batch->product_id);
+
+            // Adjust product stock by the exact difference between new and old batch quantity
+            $oldQty = (float) $batch->quantity_added;
+            $newQty = (float) $this->edit_batch_quantity_added;
+            $stockDelta = $newQty - $oldQty;
+
+            $product->stock_level = max(0, (float) $product->stock_level + $stockDelta);
+
+            // Check if this batch is the latest delivery for this product; if so, sync product's current prices/supplier/date
+            $latestBatchId = \App\Models\ProductBatch::where('product_id', $product->id)
+                ->orderByDesc('delivery_date')
+                ->orderByDesc('id')
+                ->value('id');
+
+            if ($latestBatchId === $batch->id) {
+                $product->cost_price = $this->edit_batch_cost_price;
+                $product->selling_price = $this->edit_batch_selling_price;
+                $product->wholesale_price = $this->edit_batch_wholesale_price ?: null;
+                $product->supplier_id = $this->edit_batch_supplier_id ?: null;
+                $product->delivery_date = $this->edit_batch_delivery_date;
+            }
+
+            $product->save();
+
+            // Update the batch record itself
+            $batch->update([
+                'delivery_date'   => $this->edit_batch_delivery_date,
+                'supplier_id'     => $this->edit_batch_supplier_id ?: null,
+                'cost_per_box'    => $this->edit_batch_cost_per_box ?: null,
+                'items_per_box'   => $this->edit_batch_items_per_box ?: null,
+                'num_boxes'       => $this->edit_batch_num_boxes ?: null,
+                'quantity_added'  => $newQty,
+                'cost_price'      => $this->edit_batch_cost_price,
+                'selling_price'   => $this->edit_batch_selling_price,
+                'wholesale_price' => $this->edit_batch_wholesale_price ?: null,
+            ]);
+
+            // Refresh history modal if open
+            if ($this->selectedProductForHistory && $this->selectedProductForHistory->id === $product->id) {
+                $this->selectedProductForHistory = $product->fresh(['batches.supplier', 'stockAdjustments']);
+            }
+        });
+
+        $this->show_edit_batch_modal = false;
+        $this->successMessage = 'Previous delivery batch updated and stock adjusted!';
+    }
 }

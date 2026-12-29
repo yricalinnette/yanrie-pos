@@ -16,7 +16,6 @@ class PosService
      * @param array $cartItems Format: [['id' => 1, 'qty' => 2], ...]
      * @throws Exception
      */
-    // 1. Accept $discount as an optional third parameter
     public function checkout(array $cartItems, float $cashProvided, float $discount = 0.0, string $transactionDate): Sale
     {
         return DB::transaction(function () use ($cartItems, $cashProvided, $discount, $transactionDate) {
@@ -27,24 +26,41 @@ class PosService
                 $productId = $item['product_id'] ?? ($item['id'] ?? null);
                 $product = Product::lockForUpdate()->findOrFail($productId);
                 
-                // FIX: Safe array structural fallbacks to avoid "Undefined array key" crashes
+                // Safe array structural fallbacks to avoid "Undefined array key" crashes
                 $quantitySold = (float)($item['quantity'] ?? ($item['qty'] ?? 1));
                 
-                // FIX: Captures alternate frontend names for wholesale flags (is_wholesale or wholesale)
+                // Captures alternate frontend names for wholesale flags (is_wholesale or wholesale)
                 $isWholesaleItem = !empty($item['is_wholesale']) || !empty($item['wholesale']);
 
+                // Check if an explicit historical unit price was passed from PosCheckout
+                $passedUnitPrice = isset($item['unit_price'])
+                    ? (float)$item['unit_price']
+                    : (isset($item['price']) ? (float)$item['price'] : null);
+
                 // 1. Assign exact designated unit transaction pricing structures
-                if ($isWholesaleItem && (float)$product->wholesale_price > 0) {
-                    $unitPrice = (float)$product->wholesale_price;
-                    
-                    // 2. Stock Deduction Rule: Calculate loose piece unit volume depletion
-                    $multiplier = ($product->wholesale_qty > 0) ? (float)$product->wholesale_qty : 1.0;
-                    $qtyToDeduct = $quantitySold * $multiplier;
+                if ($isWholesaleItem) {
+                    $resolvedWholesalePrice = $passedUnitPrice ?? (float)$product->wholesale_price;
+
+                    if ($resolvedWholesalePrice > 0) {
+                        $unitPrice = $resolvedWholesalePrice;
+                        // Stock Deduction Rule: Calculate loose piece unit volume depletion
+                        $multiplier = ($product->wholesale_qty > 0) ? (float)$product->wholesale_qty : 1.0;
+                        $qtyToDeduct = $quantitySold * $multiplier;
+                    } else {
+                        $unitPrice = $passedUnitPrice ?? (float)$product->selling_price;
+                        $qtyToDeduct = $quantitySold;
+                        $isWholesaleItem = false;
+                    }
                 } else {
-                    $unitPrice = (float)$product->selling_price;
+                    $unitPrice = $passedUnitPrice ?? (float)$product->selling_price;
                     $qtyToDeduct = $quantitySold;
-                    $isWholesaleItem = false; // Force false fallback if no wholesale price exists
+                    $isWholesaleItem = false;
                 }
+
+                // Resolve historical cost price if passed, otherwise fall back to current product cost
+                $unitCostPrice = isset($item['cost_price'])
+                    ? (float)$item['cost_price']
+                    : (float)$product->cost_price;
 
                 // 3. Prevent Stock Deficits
                 if ($product->stock_level < $qtyToDeduct) {
@@ -62,8 +78,8 @@ class PosService
                     'unit_price'    => $unitPrice, 
                     'subtotal'      => $itemSubtotal,
                     'is_wholesale'  => $isWholesaleItem,
-                    'cost_price'    => (float)$product->cost_price, // Snapshot cost price automatically from your products table
-                    'wholesale_qty' => $isWholesaleItem ? (($product->wholesale_qty > 0) ? (int)$product->wholesale_qty : 1) : 1, // Snapshot wholesale qty factor
+                    'cost_price'    => $unitCostPrice,
+                    'wholesale_qty' => $isWholesaleItem ? (($product->wholesale_qty > 0) ? (int)$product->wholesale_qty : 1) : 1,
                 ];
 
                 // Decrement using compiled quantity volume values

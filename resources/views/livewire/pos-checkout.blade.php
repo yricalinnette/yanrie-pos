@@ -102,12 +102,14 @@
                     @foreach($products as $product)
                         @php 
                             $isLow = $product->stock_level <= $product->low_stock_threshold;
-                            $hasWholesale = !empty($product->wholesale_price) && $product->wholesale_price > 0;
+                            $effectiveSellingPrice = $product->display_selling_price ?? $product->selling_price;
+                            $effectiveWholesalePrice = $product->display_wholesale_price ?? $product->wholesale_price;
+                            $hasWholesale = !empty($effectiveWholesalePrice) && $effectiveWholesalePrice > 0;
                         @endphp
                         
                         <div 
                             wire:click="addToCart({{ $product->id }})" 
-                            wire:key="product-card-id-{{ $product->id }}-stock-{{ $product->stock_level }}"
+                            wire:key="product-card-id-{{ $product->id }}-stock-{{ $product->stock_level }}-date-{{ $transaction_date }}"
                             class="p-4 border rounded-xl cursor-pointer transition-all duration-150 flex flex-col justify-between group min-h-[195px] relative
                                 {{ $product->stock_level <= 0 ? 'bg-slate-50 border-slate-200 opacity-60 pointer-events-none' : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md' }}
                                 {{ $isLow && $product->stock_level > 0 ? 'ring-2 ring-amber-400 border-transparent bg-amber-50/20' : '' }}"
@@ -155,7 +157,7 @@
                                         <p class="text-xs font-bold text-blue-600">
                                             Wholesale Price: 
                                             <span class="text-sm font-black">
-                                                ₱{{ number_format($product->wholesale_price, 2) }}
+                                                ₱{{ number_format($effectiveWholesalePrice, 2) }}
                                             </span>
                                             @if(!empty($product->wholesale_qty))
                                                 <span class="text-[11px] font-semibold text-blue-500">({{ $product->wholesale_qty }}+ pcs)</span>
@@ -168,7 +170,7 @@
                             <!-- Card Footer: Retail Price & Add Action -->
                             <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                                 <span class="text-blue-600 font-black text-xl leading-tight">
-                                    ₱{{ number_format($product->selling_price, 2) }}
+                                    ₱{{ number_format($effectiveSellingPrice, 2) }}
                                 </span>
 
                                 <span class="text-xs font-bold text-slate-600 bg-slate-100 group-hover:bg-blue-600 group-hover:text-white px-3 py-2 rounded-lg border border-slate-200 group-hover:border-transparent transition-all whitespace-nowrap">
@@ -348,7 +350,7 @@
                         <div class="relative rounded-xl shadow-sm">
                             <input 
                                 type="datetime-local" 
-                                wire:model.blur="transaction_date" 
+                                wire:model.live="transaction_date" 
                                 class="w-full bg-slate-950 text-white border border-slate-800 rounded-xl px-4 py-2.5 font-mono text-base font-bold focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all" 
                             />
                         </div>
@@ -939,6 +941,96 @@
             </div>
         @endif
 
+        {{-- EDIT PREVIOUS DELIVERY MODAL --}}
+        @if($show_edit_batch_modal)
+            <div class="fixed inset-0 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                <div class="bg-white max-w-lg w-full rounded-2xl p-6 shadow-2xl border border-gray-200">
+                    <div class="flex justify-between items-center border-b pb-3 mb-4">
+                        <h3 class="text-xs font-black text-amber-600 uppercase tracking-wider flex items-center gap-2">
+                            <span>✏️</span> Edit Previous Delivery Batch
+                        </h3>
+                        <button type="button" wire:click="$set('show_edit_batch_modal', false)" class="text-gray-400 hover:text-red-500 font-bold">✕</button>
+                    </div>
+
+                    <div class="mb-4 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+                        <p class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Product</p>
+                        <p class="text-sm font-extrabold text-slate-900">{{ $edit_batch_product_name }}</p>
+                    </div>
+
+                    <form wire:submit.prevent="updateBatch" class="space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Delivery Date</label>
+                                <input type="date" wire:model="edit_batch_delivery_date" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono font-bold text-gray-900" required />
+                                @error('edit_batch_delivery_date') <span class="text-[11px] font-bold text-red-500">{{ $message }}</span> @enderror
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Supplier</label>
+                                <select wire:model="edit_batch_supplier_id" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 bg-white">
+                                    <option value="">-- Direct / No Supplier --</option>
+                                    @foreach($suppliers as $sup)
+                                        <option value="{{ $sup->id }}">{{ $sup->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                            <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Pack & Quantity Breakdown</p>
+                            <div class="grid grid-cols-3 gap-3">
+                                <div>
+                                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Cost / Pack (₱)</label>
+                                    <input type="number" step="0.01" wire:model.live="edit_batch_cost_per_box" class="w-full p-2 border border-gray-300 rounded-lg text-sm font-mono font-bold" />
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Qty / Pack</label>
+                                    <input type="number" step="any" wire:model.live="edit_batch_items_per_box" class="w-full p-2 border border-gray-300 rounded-lg text-sm font-mono font-bold" />
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1"># of Packs</label>
+                                    <input type="number" step="any" wire:model.live="edit_batch_num_boxes" class="w-full p-2 border border-gray-300 rounded-lg text-sm font-mono font-bold" />
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-600 uppercase mb-1">Total Qty Added</label>
+                                    <input type="number" step="any" wire:model="edit_batch_quantity_added" class="w-full px-3 py-1.5 border border-emerald-400 bg-emerald-50 rounded-lg text-sm font-mono font-black text-emerald-800" required />
+                                    @error('edit_batch_quantity_added') <span class="text-[11px] font-bold text-red-500">{{ $message }}</span> @enderror
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-600 uppercase mb-1">Unit Cost (₱)</label>
+                                    <input type="number" step="0.01" wire:model="edit_batch_cost_price" class="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-mono font-bold text-gray-900" required />
+                                    @error('edit_batch_cost_price') <span class="text-[11px] font-bold text-red-500">{{ $message }}</span> @enderror
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-bold text-blue-700 uppercase mb-1">Retail Selling Price (₱)</label>
+                                <input type="number" step="0.01" wire:model="edit_batch_selling_price" class="w-full px-3 py-2 border-2 border-blue-300 rounded-xl text-sm font-mono font-bold text-blue-700" required />
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-amber-700 uppercase mb-1">Wholesale Price (₱)</label>
+                                <input type="number" step="0.01" wire:model="edit_batch_wholesale_price" class="w-full px-3 py-2 border-2 border-amber-300 rounded-xl text-sm font-mono font-bold text-amber-700" placeholder="0.00" />
+                            </div>
+                        </div>
+
+                        <div class="flex justify-end gap-2 pt-4 border-t">
+                            <button type="button" wire:click="$set('show_edit_batch_modal', false)" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl uppercase">
+                                Cancel
+                            </button>
+                            <button type="submit" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl uppercase shadow">
+                                💾 Save Delivery Changes
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
+
        @if($showHistoryModal && $selectedProductForHistory)
             <div wire:key="stock-history-modal-{{ $selectedProductForHistory->id }}" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
                 <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -983,6 +1075,7 @@
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Wholesale Pricing</th>
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white text-right">Profit Margin</th>
                                     <th class="px-6 py-3 border-b border-slate-100 bg-white text-center">Qty Added</th>
+                                    <th class="px-6 py-3 border-b border-slate-100 bg-white text-center">Actions</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100">
@@ -1120,10 +1213,21 @@
                                                 </span>
                                             @endif
                                         </td>
+                                        <td class="px-6 py-3.5 text-center whitespace-nowrap">
+                                            @if(!$isAudit)
+                                                <button type="button" 
+                                                        wire:click="editBatch({{ $batch->id }})"
+                                                        class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all">
+                                                    ✏️ Edit
+                                                </button>
+                                            @else
+                                                <span class="text-[10px] text-slate-400 italic">Audit Log</span>
+                                            @endif
+                                        </td>
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="6" class="px-6 py-12 text-center text-sm font-medium text-slate-400 italic">
+                                        <td colspan="7" class="px-6 py-12 text-center text-sm font-medium text-slate-400 italic">
                                             No delivery history found for this item.
                                         </td>
                                     </tr>
@@ -2289,6 +2393,7 @@
                                     <th class="p-3 text-center">New Stock Qty</th>
                                     <th class="p-3 text-right">Unit Cost</th>
                                     <th class="p-3 text-right">Total Cost Ledger</th>
+                                    <th class="p-3 text-center">Actions</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-100 text-gray-700">
@@ -2347,10 +2452,21 @@
                                                 <span class="text-gray-900 font-black">₱{{ number_format($qtyAdded * $costPrice, 2) }}</span>
                                             @endif
                                         </td>
+                                        <td class="p-3 text-center">
+                                            @if(!$isAuditCorrection && $qtyAdded > 0)
+                                                <button type="button" 
+                                                        wire:click="editBatch({{ $batch->id }})"
+                                                        class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm">
+                                                    ✏️ Edit
+                                                </button>
+                                            @else
+                                                <span class="text-[10px] text-gray-400 italic">—</span>
+                                            @endif
+                                        </td>
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="6" class="p-8 text-center text-sm text-gray-400 italic">
+                                        <td colspan="7" class="p-8 text-center text-sm text-gray-400 italic">
                                             No batch purchases found for this filtered perspective matrix setup.
                                         </td>
                                     </tr>
@@ -2377,7 +2493,10 @@
                 </div>
                 
                 <h3 class="font-black text-gray-900 text-base uppercase tracking-tight">{{ $weighedProduct->name }}</h3>
-                <p class="text-xs text-gray-500 mt-0.5 mb-4">Base Rate: ₱{{ number_format($weighedProduct->selling_price, 2) }} / kilo</p>
+                @php
+                    $weighedHistorical = $weighedProduct->getPricingForDate($transaction_date);
+                @endphp
+                <p class="text-xs text-gray-500 mt-0.5 mb-4">Base Rate: ₱{{ number_format($weighedHistorical['selling_price'], 2) }} / kilo</p>
                 
                 <div class="mb-5 text-left">
                     <label class="block text-[11px] font-black text-gray-700 uppercase tracking-wider mb-1">Enter Scale Weight Reading (KG):</label>
